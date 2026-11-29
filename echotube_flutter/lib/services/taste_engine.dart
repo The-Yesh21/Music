@@ -1,6 +1,60 @@
+import 'package:flutter/material.dart';
+
 import '../models/song.dart';
 import 'jiosaavn_service.dart';
 import 'youtube_playlist_service.dart';
+
+enum EmotionCluster {
+  euphoria(
+    'Euphoria & Hype',
+    'Upbeat, party, dance & energetic',
+    Color(0xFFFF6B2C),
+    Icons.bolt_rounded,
+  ),
+  heartbreak(
+    'Heartbreak & Solitude',
+    'Melancholic, lonely & acoustic',
+    Color(0xFF6366F1),
+    Icons.nights_stay_rounded,
+  ),
+  warmth(
+    'Warmth & Nostalgia',
+    'Soulful, romantic & heartfelt',
+    Color(0xFFEC4899),
+    Icons.favorite_rounded,
+  ),
+  chill(
+    'Chill & Late Night',
+    'Smooth, lo-fi, R&B & calm',
+    Color(0xFF14B8A6),
+    Icons.headphones_rounded,
+  ),
+  sunshine(
+    'Feel-Good & Sunshine',
+    'Bright, cheerful & uplifting',
+    Color(0xFFF59E0B),
+    Icons.wb_sunny_rounded,
+  );
+
+  const EmotionCluster(this.label, this.subtitle, this.color, this.icon);
+
+  final String label;
+  final String subtitle;
+  final Color color;
+  final IconData icon;
+}
+
+class EmotionCollection {
+  const EmotionCollection({
+    required this.emotion,
+    required this.songs,
+    required this.topArtists,
+  });
+
+  final EmotionCluster emotion;
+  final List<Song> songs;
+  final List<String> topArtists;
+}
 
 class TasteProfile {
   const TasteProfile({
@@ -325,5 +379,98 @@ class TasteEngine {
             t.toLowerCase() != 'custom' &&
             t.toLowerCase() != 'discovered' &&
             t.toLowerCase() != 'imported');
+  }
+
+  /// Classifies a [song] into a fine-grained common emotion cluster based on
+  /// its mood, genre, title, and category metadata.
+  EmotionCluster classifyEmotion(Song song) {
+    final text =
+        '${song.mood} ${song.genre} ${song.title} ${song.category}'.toLowerCase();
+
+    final scores = <EmotionCluster, int>{
+      for (final c in EmotionCluster.values) c: 0,
+    };
+
+    void scoreKeywords(EmotionCluster cluster, List<String> words, int weight) {
+      for (final w in words) {
+        if (text.contains(w)) {
+          scores[cluster] = scores[cluster]! + weight;
+        }
+      }
+    }
+
+    scoreKeywords(EmotionCluster.euphoria, const [
+      'party', 'dance', 'anthem', 'hype', 'club', 'edm', 'electronic',
+      'upbeat', 'flirtatious', 'energetic', 'enjoyment', 'banger', 'remix',
+    ], 3);
+    scoreKeywords(EmotionCluster.heartbreak, const [
+      'lonely', 'sad', 'melancholic', 'heartbreak', 'breakup', 'pain',
+      'alone', 'miss', 'cry', 'tears', 'indie rock', 'acoustic', 'sorrow',
+    ], 3);
+    scoreKeywords(EmotionCluster.warmth, const [
+      'romantic', 'love', 'soulful', 'nostalgic', 'bollywood', 'heart',
+      'affection', 'warm', 'memories', 'ishq', 'pyaar', 'tum', 'dil',
+    ], 3);
+    scoreKeywords(EmotionCluster.chill, const [
+      'chill', 'lofi', 'lo-fi', 'smooth', 'r&b', 'rnb', 'calm', 'sleep',
+      'unplugged', 'late night', 'ambient', 'slowed', 'reverb', 'soft',
+    ], 3);
+    scoreKeywords(EmotionCluster.sunshine, const [
+      'happy', 'sunny', 'cheerful', 'joy', 'feel good', 'smile', 'bright',
+      'pop', 'good vibes', 'refreshing',
+    ], 2);
+
+    // Category tie-breakers when metadata is sparse.
+    switch (song.category.trim().toLowerCase()) {
+      case 'lonely':
+        scores[EmotionCluster.heartbreak] =
+            scores[EmotionCluster.heartbreak]! + 2;
+      case 'enjoyment':
+        scores[EmotionCluster.euphoria] =
+            scores[EmotionCluster.euphoria]! + 2;
+      case 'happy':
+        scores[EmotionCluster.sunshine] =
+            scores[EmotionCluster.sunshine]! + 2;
+    }
+
+    EmotionCluster best = EmotionCluster.sunshine;
+    var bestScore = -1;
+    for (final entry in scores.entries) {
+      if (entry.value > bestScore) {
+        bestScore = entry.value;
+        best = entry.key;
+      }
+    }
+    return best;
+  }
+
+  /// Segregates all non-removed songs in [library] into common emotion groups.
+  List<EmotionCollection> segregateByEmotion(List<Song> library) {
+    final grouped = <EmotionCluster, List<Song>>{};
+    for (final song in library) {
+      if (song.isRemoved) continue;
+      final emotion = classifyEmotion(song);
+      grouped.putIfAbsent(emotion, () => <Song>[]).add(song);
+    }
+
+    final collections = <EmotionCollection>[];
+    for (final entry in grouped.entries) {
+      final artists = entry.value
+          .map((s) => s.artist.split(',').first.trim())
+          .where((a) => a.isNotEmpty)
+          .toSet()
+          .take(3)
+          .toList();
+      collections.add(
+        EmotionCollection(
+          emotion: entry.key,
+          songs: entry.value,
+          topArtists: artists,
+        ),
+      );
+    }
+
+    collections.sort((a, b) => b.songs.length.compareTo(a.songs.length));
+    return collections;
   }
 }

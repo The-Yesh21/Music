@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:echotube_flutter/data/database_helper.dart';
 import 'package:echotube_flutter/models/song.dart';
 import 'package:echotube_flutter/services/jiosaavn_service.dart';
+import 'package:echotube_flutter/services/smart_search_service.dart';
 import 'package:echotube_flutter/services/taste_engine.dart';
 import 'package:echotube_flutter/services/youtube_playlist_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -260,6 +261,55 @@ void main() {
       expect(recs.length, 2);
       expect(recs.first.song.songKey, sameArtist.songKey);
       expect(recs.first.reason, contains('Paresh Pahuja'));
+    });
+
+    test('segregates songs into common emotion clusters', () {
+      final partySong = Song(
+        songKey: Song.computeKey('Party Anthem', 'DJ X'),
+        title: 'Party Anthem',
+        artist: 'DJ X',
+        mood: 'Party / Dance',
+        genre: 'EDM',
+        category: 'Enjoyment',
+        createdAt: 1000,
+      );
+      final sadSong = Song(
+        songKey: Song.computeKey('Choo Lo', 'The Local Train'),
+        title: 'Choo Lo',
+        artist: 'The Local Train',
+        mood: 'Melancholic',
+        genre: 'Indie Rock',
+        category: 'Lonely',
+        createdAt: 1001,
+      );
+      final chillSong = Song(
+        songKey: Song.computeKey('Love Me Not', 'Ravyn Lenae'),
+        title: 'Love Me Not',
+        artist: 'Ravyn Lenae',
+        mood: 'Smooth',
+        genre: 'R&B',
+        category: 'Lonely',
+        createdAt: 1002,
+      );
+
+      final collections = TasteEngine.instance
+          .segregateByEmotion([partySong, sadSong, chillSong]);
+      final emotions = collections.map((c) => c.emotion).toSet();
+      expect(emotions, contains(EmotionCluster.euphoria));
+      expect(emotions, contains(EmotionCluster.heartbreak));
+      expect(emotions, contains(EmotionCluster.chill));
+    });
+  });
+
+  group('SmartSearchService', () {
+    test('parses YouTube videoRenderer search results for lyrics queries', () {
+      const html = '''
+      <html><script>var ytInitialData = {"contents":{"videoRenderer":{"videoId":"v1","title":{"runs":[{"text":"She & Him - I Thought I Saw Your Face Today (Lyrics)"}]},"ownerText":{"runs":[{"text":"SheandHimOfficial"}]}}}}; </script></html>
+      ''';
+      final items = SmartSearchService.parseYouTubeSearchResults(html);
+      expect(items.length, 1);
+      expect(items.first.title, 'I Thought I Saw Your Face Today');
+      expect(items.first.artist, 'She & Him');
     });
   });
 }

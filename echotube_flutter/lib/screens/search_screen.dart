@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../models/song.dart';
 import '../services/jiosaavn_service.dart';
+import '../services/smart_search_service.dart';
 import '../state/app_controller.dart';
 import '../theme/spotify_theme.dart';
 import '../widgets/youtube_import_sheet.dart';
@@ -24,7 +25,7 @@ class SearchScreen extends StatefulWidget {
 class _SearchScreenState extends State<SearchScreen> {
   final TextEditingController _textController = TextEditingController();
   Timer? _debounce;
-  List<JioSaavnTrack> _results = const [];
+  List<SmartSearchResult> _results = const [];
   bool _isSearching = false;
   String? _error;
 
@@ -59,7 +60,10 @@ class _SearchScreenState extends State<SearchScreen> {
     });
 
     try {
-      final tracks = await JioSaavnService.instance.searchSongs(query);
+      final tracks = await SmartSearchService.instance.search(
+        query,
+        localLibrary: widget.controller.songs,
+      );
       if (!mounted) return;
       setState(() {
         _results = tracks;
@@ -207,7 +211,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 fontWeight: FontWeight.w500,
               ),
               decoration: InputDecoration(
-                hintText: 'What do you want to listen to?',
+                hintText: 'Search songs, artists, or lyrics...',
                 hintStyle: TextStyle(
                   color: Colors.black.withValues(alpha: 0.65),
                   fontWeight: FontWeight.w500,
@@ -274,10 +278,11 @@ class _SearchScreenState extends State<SearchScreen> {
                                 padding: const EdgeInsets.only(bottom: 130),
                                 itemCount: _results.length,
                                 itemBuilder: (_, index) {
-                                  final track = _results[index];
+                                  final item = _results[index];
                                   return _SearchTrackTile(
-                                    track: track,
-                                    onTap: () => _handleTrackTap(track),
+                                    track: item.track,
+                                    sourceLabel: item.sourceLabel,
+                                    onTap: () => _handleTrackTap(item.track),
                                   );
                                 },
                               ),
@@ -430,10 +435,12 @@ class _BrowseCardData {
 class _SearchTrackTile extends StatelessWidget {
   const _SearchTrackTile({
     required this.track,
+    required this.sourceLabel,
     required this.onTap,
   });
 
   final JioSaavnTrack track;
+  final String sourceLabel;
   final VoidCallback onTap;
 
   @override
@@ -466,7 +473,9 @@ class _SearchTrackTile extends StatelessWidget {
         ),
       ),
       subtitle: Text(
-        track.artist,
+        sourceLabel == 'Direct Match'
+            ? track.artist
+            : '${track.artist} • $sourceLabel',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(color: SpotifyColors.textSecondary),

@@ -39,6 +39,7 @@ class HomeScreen extends StatelessWidget {
         final walkInStack = controller.walkInStackSongs;
         final recommendedLib = controller.recommendedLibrary;
         final discovered = controller.discoveredRecommendations;
+        final emotionCollections = controller.emotionCollections;
         final topRotation = controller.mostPlayed.isNotEmpty
             ? controller.mostPlayed
             : controller.songs.take(12).toList();
@@ -481,6 +482,45 @@ class HomeScreen extends StatelessWidget {
                     ),
                   ),
                 ),
+            ],
+            if (emotionCollections.isNotEmpty) ...[
+              const SliverToBoxAdapter(child: SizedBox(height: 22)),
+              const SliverToBoxAdapter(
+                child: _SectionHeader(title: 'Emotions In Your Music'),
+              ),
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height: 204,
+                  child: ListView.separated(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    scrollDirection: Axis.horizontal,
+                    itemCount: emotionCollections.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 14),
+                    itemBuilder: (_, index) {
+                      final col = emotionCollections[index];
+                      final artistsText = col.topArtists.isNotEmpty
+                          ? col.topArtists.join(', ')
+                          : '${col.songs.length} tracks';
+                      return _TasteMixCard(
+                        mix: _TasteMix(
+                          title: col.emotion.label,
+                          subtitle:
+                              '${col.songs.length} songs • $artistsText',
+                          accent: col.emotion.color,
+                          imageUrl: col.songs
+                              .map((s) => s.imageUrl)
+                              .whereType<String>()
+                              .where((u) => u.trim().isNotEmpty)
+                              .firstOrNull,
+                          songs: col.songs,
+                        ),
+                        onTap: () =>
+                            controller.playSongsList(col.songs, shuffle: true),
+                      );
+                    },
+                  ),
+                ),
+              ),
             ],
             const SliverToBoxAdapter(child: SizedBox(height: 24)),
             const SliverToBoxAdapter(

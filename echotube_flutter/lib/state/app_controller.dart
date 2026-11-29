@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -43,6 +44,9 @@ class AppController extends ChangeNotifier {
   List<String> _topGenres = const [];
   List<RecommendedSong> _recommendedLibrary = const [];
   List<DiscoveredRecommendation> _discoveredRecommendations = const [];
+  List<EmotionCollection> _emotionCollections = const [];
+  List<Song> _sessionWalkInStack = const [];
+  final Random _random = Random();
   bool _isDiscovering = false;
 
   List<Song> get songs => _songs;
@@ -56,6 +60,7 @@ class AppController extends ChangeNotifier {
   List<RecommendedSong> get recommendedLibrary => _recommendedLibrary;
   List<DiscoveredRecommendation> get discoveredRecommendations =>
       _discoveredRecommendations;
+  List<EmotionCollection> get emotionCollections => _emotionCollections;
   bool get isDiscovering => _isDiscovering;
 
   List<Song> get likedSongs =>
@@ -72,24 +77,37 @@ class AppController extends ChangeNotifier {
     return added.take(20).toList();
   }
 
-  /// Builds a 15-20 song stack prioritized by newly added, liked, and most-played taste.
+  /// Builds a fresh 18-song stack per session mixing newly added, unplayed,
+  /// liked, and catalog tracks so every app launch starts with new songs.
   List<Song> get walkInStackSongs {
+    if (_sessionWalkInStack.isNotEmpty) return _sessionWalkInStack;
+    return _buildFreshSessionStack();
+  }
+
+  List<Song> _buildFreshSessionStack() {
     final seen = <String>{};
     final stack = <Song>[];
 
-    void addUnique(Iterable<Song> source) {
-      for (final s in source) {
-        if (stack.length >= 18) return;
+    void addShuffled(List<Song> source, int maxTake) {
+      final copy = List<Song>.from(source)..shuffle(_random);
+      var taken = 0;
+      for (final s in copy) {
+        if (stack.length >= 18 || taken >= maxTake) return;
         if (!s.isRemoved && seen.add(s.songKey)) {
           stack.add(s);
+          taken += 1;
         }
       }
     }
 
-    addUnique(newlyAddedSongs);
-    addUnique(likedSongs);
-    addUnique(mostPlayed);
-    addUnique(_songs);
+    final unplayed =
+        _songs.where((s) => !s.isRemoved && s.playCount == 0).toList();
+    addShuffled(newlyAddedSongs, 6);
+    addShuffled(unplayed, 6);
+    addShuffled(likedSongs, 4);
+    addShuffled(_songs, 18);
+    stack.shuffle(_random);
+    _sessionWalkInStack = stack;
     return stack;
   }
 
@@ -162,6 +180,10 @@ class AppController extends ChangeNotifier {
       currentSong: audioHandler.currentSongNotifier.value,
       limit: 15,
     );
+    _emotionCollections = TasteEngine.instance.segregateByEmotion(_songs);
+    if (_sessionWalkInStack.isEmpty && _songs.isNotEmpty) {
+      _buildFreshSessionStack();
+    }
   }
 
   Future<void> refreshDiscovery() async {

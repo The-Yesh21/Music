@@ -5,8 +5,10 @@ import '../models/song.dart';
 import '../state/app_controller.dart';
 import '../theme/spotify_theme.dart';
 import '../widgets/card_stack.dart';
+import '../widgets/peaceful_music_card.dart';
 import '../widgets/youtube_import_sheet.dart';
 import 'artist_album_screen.dart';
+import 'peaceful_music_screen.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({
@@ -38,6 +40,8 @@ class HomeScreen extends StatelessWidget {
         final newlyAdded = controller.newlyAddedSongs;
         final walkInStack = controller.walkInStackSongs;
         final recommendedLib = controller.recommendedLibrary;
+        final timePicks = controller.timeOfDayRecommendations;
+        final dayPhase = controller.currentDayPhase;
         final discovered = controller.discoveredRecommendations;
         final emotionCollections = controller.emotionCollections;
         final topRotation = controller.mostPlayed.isNotEmpty
@@ -332,6 +336,87 @@ class HomeScreen extends StatelessWidget {
                 ]),
               ),
             ),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 18, 16, 0),
+                child: PeacefulMusicCard(
+                  animate: !controller.isBatterySaver,
+                  onTap: () => Navigator.of(context).push(
+                    PeacefulMusicScreen.route(
+                      controller: controller,
+                      reduceMotion: controller.isBatterySaver ||
+                          MediaQuery.disableAnimationsOf(context),
+                      onPlaybackOpened: () {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (timePicks.isNotEmpty) ...[
+              const SliverToBoxAdapter(child: SizedBox(height: 22)),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(dayPhase.icon, color: dayPhase.color, size: 20),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              dayPhase.title,
+                              style: TextStyle(
+                                color: SpotifyColors.textPrimary,
+                                fontSize: 19,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.3,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        dayPhase.mentalAdvantage,
+                        style: TextStyle(
+                          color: SpotifyColors.textSecondary,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height: 204,
+                  child: ListView.separated(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    scrollDirection: Axis.horizontal,
+                    itemCount: timePicks.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 14),
+                    itemBuilder: (_, index) {
+                      final rec = timePicks[index];
+                      return _TasteMixCard(
+                        mix: _TasteMix(
+                          title: rec.song.title,
+                          subtitle: rec.reason,
+                          accent: dayPhase.color,
+                          imageUrl: rec.song.imageUrl,
+                          songs: [rec.song],
+                        ),
+                        onTap: () => controller.playSong(
+                          rec.song,
+                          queue: timePicks.map((r) => r.song).toList(),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
             if (recommendedLib.isNotEmpty) ...[
               const SliverToBoxAdapter(child: SizedBox(height: 22)),
               const SliverToBoxAdapter(

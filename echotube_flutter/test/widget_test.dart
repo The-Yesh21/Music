@@ -86,6 +86,14 @@ void main() {
         '/tmp/love_me_not.m4a',
       );
       await helper.recordPlay('love me not::ravyn lenae');
+      await helper.recordListenOutcome(
+        'love me not::ravyn lenae',
+        listenedMs: 42000,
+        isEarlySkip: false,
+        isFullPlay: true,
+      );
+      // Replaying from an older queue must preserve likes and listening history.
+      await helper.insertSongIfMissing(all.firstWhere((s) => s.title == 'Love Me Not'));
       await helper.seedFromAssetJson(catalog);
 
       all = await helper.getAllSongs();
@@ -93,7 +101,16 @@ void main() {
       expect(loved.isLiked, isTrue);
       expect(loved.isDownloaded, isTrue);
       expect(loved.playCount, 1);
+      expect(loved.totalListenMs, 42000);
+      expect(loved.fullPlayCount, 1);
       expect(loved.lastPlayedAt, isNotNull);
+      await helper.saveCustomSong(loved.copyWith(category: 'Happy', playCount: 0));
+      final saved = (await helper.getAllSongs()).firstWhere((s) => s.songKey == loved.songKey);
+      expect(saved.category, 'Happy');
+      expect(saved.playCount, 1);
+      expect(saved.fullPlayCount, 1);
+      expect(saved.isLiked, isTrue);
+      await helper.markSynced(saved.songKey);
 
       // Custom pending sync song + removal.
       final custom = Song(
@@ -222,6 +239,30 @@ void main() {
   });
 
   group('TasteEngine', () {
+    test('listening preferences outrank the frequency of songs in the catalog', () {
+      Song track(String title, String artist) => Song(
+        songKey: Song.computeKey(title, artist),
+        title: title, artist: artist, category: 'Happy', genre: '', mood: '',
+        createdAt: 1,
+      );
+      final preferred = track('First recording', 'Pianist');
+      final next = track('Second recording', 'Pianist');
+      final catalog = List.generate(20, (n) => track('Song $n', 'Pop group'));
+      final engine = TasteEngine.instance;
+      final cold = engine.buildProfile([preferred, next, ...catalog]);
+      expect(cold.topArtists, isEmpty);
+      expect(cold.categoryScores, isEmpty);
+
+      for (final signal in [preferred.copyWith(isLiked: true),
+                            preferred.copyWith(playCount: 2, totalListenMs: 90000)]) {
+        final songs = [next, ...catalog, signal];
+        expect(engine.buildProfile(songs).topArtists, ['Pianist']);
+        final ranked = engine.recommendFromLibrary(songs);
+        expect(ranked.take(2).any((r) => r.song == next), isTrue);
+        expect(ranked.firstWhere((r) => r.song == next).reason, contains('Pianist'));
+      }
+    });
+
     test('recommends songs matching current artist, mood, and user likes', () {
       final current = Song(
         songKey: Song.computeKey('Dooron Dooron', 'Paresh Pahuja'),
@@ -298,6 +339,86 @@ void main() {
       expect(emotions, contains(EmotionCluster.euphoria));
       expect(emotions, contains(EmotionCluster.heartbreak));
       expect(emotions, contains(EmotionCluster.chill));
+    });
+
+    test('excludes early-skipped songs and analyzes song feeling & intention', () async {
+      final likedSong = Song(
+        songKey: Song.computeKey('Good Song', 'Artist A'),
+        title: 'Good Song',
+        artist: 'Artist A',
+        mood: 'Happy',
+        genre: 'Pop',
+        category: 'Happy',
+        fullPlayCount: 3,
+        totalListenMs: 420000,
+        createdAt: 1000,
+      );
+      final skippedSong = Song(
+        songKey: Song.computeKey('Skipped Song', 'Artist B'),
+        title: 'Skipped Song',
+        artist: 'Artist B',
+        mood: 'Happy',
+        genre: 'Pop',
+        category: 'Happy',
+        earlySkipCount: 2,
+        createdAt: 1001,
+      );
+
+      final recs = TasteEngine.instance
+          .recommendFromLibrary([likedSong, skippedSong]);
+      expect(recs.any((r) => r.song.songKey == skippedSong.songKey), isFalse);
+      expect(recs.any((r) => r.song.songKey == likedSong.songKey), isTrue);
+
+      final insight = TasteEngine.instance.analyzeSongInsight(likedSong);
+      expect(insight.feeling, isNotEmpty);
+      expect(insight.intention, isNotEmpty);
+      expect(insight.message, isNotEmpty);
+      expect(insight.mentalBenefit, isNotEmpty);
+    });
+
+    test('prioritizes high-energy songs in morning and calm songs at night', () {
+      final morningHype = Song(
+        songKey: Song.computeKey('Without Me', 'Eminem'),
+        title: 'Without Me',
+        artist: 'Eminem',
+        mood: 'Energetic / Hype',
+        genre: 'Hip-Hop',
+        category: 'Enjoyment',
+        createdAt: 1000,
+      );
+      final lateNight = Song(
+        songKey: Song.computeKey('Slow Night', 'Chill Artist'),
+        title: 'Slow Night',
+        artist: 'Chill Artist',
+        mood: 'Chill / Lo-Fi',
+        genre: 'R&B',
+        category: 'Lonely',
+        createdAt: 1001,
+      );
+
+      final morningTime = DateTime(2026, 12, 2, 8, 30);
+      final nightTime = DateTime(2026, 12, 2, 23, 30);
+
+      expect(
+        TasteEngine.instance.currentDayPhase(now: morningTime),
+        DayPhase.morning,
+      );
+      expect(
+        TasteEngine.instance.currentDayPhase(now: nightTime),
+        DayPhase.night,
+      );
+
+      final morningRecs = TasteEngine.instance.recommendForTimeOfDay(
+        [morningHype, lateNight],
+        now: morningTime,
+      );
+      expect(morningRecs.first.song.songKey, morningHype.songKey);
+
+      final nightRecs = TasteEngine.instance.recommendForTimeOfDay(
+        [morningHype, lateNight],
+        now: nightTime,
+      );
+      expect(nightRecs.first.song.songKey, lateNight.songKey);
     });
   });
 

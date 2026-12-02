@@ -13,7 +13,7 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._init();
 
   static const String _dbName = 'echotube.db';
-  static const int _dbVersion = 1;
+  static const int _dbVersion = 2;
   static const String songsTable = 'songs';
 
   Database? _database;
@@ -34,6 +34,21 @@ class DatabaseHelper {
       path,
       version: _dbVersion,
       onCreate: (db, version) => createSchema(db),
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          for (final stmt in const [
+            'ALTER TABLE $songsTable ADD COLUMN total_listen_ms INTEGER NOT NULL DEFAULT 0',
+            'ALTER TABLE $songsTable ADD COLUMN early_skip_count INTEGER NOT NULL DEFAULT 0',
+            'ALTER TABLE $songsTable ADD COLUMN full_play_count INTEGER NOT NULL DEFAULT 0',
+          ]) {
+            try {
+              await db.execute(stmt);
+            } catch (_) {
+              // Column may already exist if migrated partially.
+            }
+          }
+        }
+      },
     );
   }
 
@@ -55,6 +70,9 @@ class DatabaseHelper {
         is_removed INTEGER NOT NULL DEFAULT 0,
         is_liked INTEGER NOT NULL DEFAULT 0,
         play_count INTEGER NOT NULL DEFAULT 0,
+        total_listen_ms INTEGER NOT NULL DEFAULT 0,
+        early_skip_count INTEGER NOT NULL DEFAULT 0,
+        full_play_count INTEGER NOT NULL DEFAULT 0,
         last_played_at INTEGER,
         created_at INTEGER NOT NULL,
         pending_sync INTEGER NOT NULL DEFAULT 0
@@ -108,6 +126,41 @@ class DatabaseHelper {
     return rows.map(Song.fromDbMap).toList();
   }
 
+  Future<void> insertSongIfMissing(Song song) async {
+    final db = await database;
+    await db.insert(
+      songsTable,
+      song.toDbMap(),
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+  }
+
+  Future<void> saveCustomSong(Song song) async {
+    final db = await database;
+    final batch = db.batch();
+    batch.insert(
+      songsTable,
+      song.toDbMap(),
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+    batch.update(
+      songsTable,
+      {
+        'category': song.category,
+        'is_new': 1,
+        'is_custom': 1,
+        'is_removed': 0,
+        'pending_sync': 1,
+        if (song.streamUrl != null) 'stream_url': song.streamUrl,
+        if (song.imageUrl != null) 'image_url': song.imageUrl,
+        if (song.apiId != null) 'api_id': song.apiId,
+      },
+      where: 'song_key = ?',
+      whereArgs: [song.songKey],
+    );
+    await batch.commit(noResult: true);
+  }
+
   Future<void> upsertSong(Song song) async {
     final db = await database;
     await db.insert(
@@ -127,6 +180,30 @@ class DatabaseHelper {
         song.toDbMap(),
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
+    }
+    await batch.commit(noResult: true);
+  }
+
+  Future<void> mergeCloudSongs(List<Song> songs) async {
+    if (songs.isEmpty) return;
+    final db = await database;
+    final batch = db.batch();
+    for (final song in songs) {
+      batch.insert(songsTable, song.toDbMap(), conflictAlgorithm: ConflictAlgorithm.ignore);
+      if (song.imageUrl != null || song.streamUrl != null) {
+        batch.rawUpdate(
+          '''
+          UPDATE $songsTable
+          SET image_url = COALESCE(NULLIF(image_url, ''), ?),
+              stream_url = COALESCE(NULLIF(stream_url, ''), ?)
+          WHERE song_key = ? AND (
+            ((image_url IS NULL OR image_url = '') AND ? IS NOT NULL) OR
+            ((stream_url IS NULL OR stream_url = '') AND ? IS NOT NULL)
+          )
+          ''',
+          [song.imageUrl, song.streamUrl, song.songKey, song.imageUrl, song.streamUrl],
+        );
+      }
     }
     await batch.commit(noResult: true);
   }
@@ -193,6 +270,26 @@ class DatabaseHelper {
       WHERE song_key = ?
       ''',
       [now, songKey],
+    );
+  }
+
+  Future<void> recordListenOutcome(
+    String songKey, {
+    required int listenedMs,
+    required bool isEarlySkip,
+    required bool isFullPlay,
+  }) async {
+    final db = await database;
+    final safeMs = listenedMs < 0 ? 0 : listenedMs;
+    await db.rawUpdate(
+      '''
+      UPDATE $songsTable
+      SET total_listen_ms = total_listen_ms + ?,
+          early_skip_count = early_skip_count + ?,
+          full_play_count = full_play_count + ?
+      WHERE song_key = ?
+      ''',
+      [safeMs, isEarlySkip ? 1 : 0, isFullPlay ? 1 : 0, songKey],
     );
   }
 

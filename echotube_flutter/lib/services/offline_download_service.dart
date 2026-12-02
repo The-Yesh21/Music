@@ -30,11 +30,10 @@ class OfflineDownloadService {
       final resolvedImage = (song.imageUrl == null || song.imageUrl!.isEmpty)
           ? track?.imageUrl
           : song.imageUrl;
-      await db.upsertSong(
-        song.copyWith(
-          streamUrl: streamUrl,
-          imageUrl: resolvedImage,
-        ),
+      await db.updateStreamAndImage(
+        song.songKey,
+        streamUrl: streamUrl,
+        imageUrl: resolvedImage,
       );
     }
 

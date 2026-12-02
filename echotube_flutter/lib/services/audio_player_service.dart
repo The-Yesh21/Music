@@ -28,6 +28,7 @@ class EchoTubeAudioHandler extends BaseAudioHandler
       ValueNotifier<AudioQuality>(AudioQuality.high);
   final ValueNotifier<bool> isResolvingNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<String?> errorNotifier = ValueNotifier<String?>(null);
+  final ValueNotifier<int> historyRevision = ValueNotifier<int>(0);
 
   Stream<Duration> get positionStream => _player.positionStream;
   Stream<Duration?> get durationStream => _player.durationStream;
@@ -36,8 +37,11 @@ class EchoTubeAudioHandler extends BaseAudioHandler
 
   List<Song> _originalQueue = const [];
   int _currentIndex = -1;
+  int _loadGeneration = 0;
   int _autoSkipCount = 0;
-  bool _isAdvancing = false;
+  bool _telemetryFlushedForCurrentSong = false;
+  final Stopwatch _listeningTime = Stopwatch();
+  bool _sourceReadyForTelemetry = false;
   final Set<String> _preResolvingKeys = <String>{};
 
   late final StreamSubscription<PlaybackEvent> _playbackEventSub;
@@ -98,6 +102,11 @@ class EchoTubeAudioHandler extends BaseAudioHandler
       targetIndex = startIndex.clamp(0, activeQueue.length - 1);
     }
 
+    final current = currentSongNotifier.value;
+    if (current != null) {
+      _flushListenTelemetry(completed: false, isErrorSkip: false);
+    }
+
     _setQueue(activeQueue);
     _autoSkipCount = 0;
     await _loadAndPlayAtIndex(targetIndex);
@@ -119,6 +128,7 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     final existingIdx =
         queueNotifier.value.indexWhere((s) => s.songKey == song.songKey);
     if (existingIdx >= 0) {
+      _flushListenTelemetry(completed: false, isErrorSkip: false);
       _autoSkipCount = 0;
       await _loadAndPlayAtIndex(existingIdx);
       return;
@@ -157,7 +167,8 @@ class EchoTubeAudioHandler extends BaseAudioHandler
             : current.imageUrl,
       );
       _updateSongInQueue(updated);
-      await db.upsertSong(updated);
+      await db.updateStreamAndImage(updated.songKey,
+          streamUrl: updated.streamUrl, imageUrl: updated.imageUrl);
 
       await _player.setAudioSource(
         AudioSource.uri(Uri.parse(url)),
@@ -216,6 +227,7 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     final q = queueNotifier.value;
     if (q.isEmpty) return;
 
+    _flushListenTelemetry(completed: false, isErrorSkip: false);
     final nextIndex = (_currentIndex + 1) % q.length;
     await _loadAndPlayAtIndex(nextIndex);
   }
@@ -230,12 +242,16 @@ class EchoTubeAudioHandler extends BaseAudioHandler
       return;
     }
 
+    _flushListenTelemetry(completed: false, isErrorSkip: false);
     final prevIndex = (_currentIndex - 1 + q.length) % q.length;
     await _loadAndPlayAtIndex(prevIndex);
   }
 
   @override
   Future<void> stop() async {
+    _loadGeneration++;
+    isResolvingNotifier.value = false;
+    _flushListenTelemetry(completed: false, isErrorSkip: false);
     await _player.stop();
     _broadcastPlaybackState();
     await super.stop();
@@ -252,22 +268,68 @@ class EchoTubeAudioHandler extends BaseAudioHandler
 
   void _handlePlayerState(PlayerState state) {
     _broadcastPlaybackState();
-    if (state.processingState == ProcessingState.completed &&
-        isAutoplayNotifier.value &&
-        !_isAdvancing) {
-      _isAdvancing = true;
-      unawaited(
-        skipToNext().whenComplete(() {
-          _isAdvancing = false;
-        }),
-      );
+    if (_sourceReadyForTelemetry &&
+        state.playing &&
+        state.processingState == ProcessingState.ready) {
+      _listeningTime.start();
+    } else {
+      _listeningTime.stop();
     }
+    if (_sourceReadyForTelemetry &&
+        state.processingState == ProcessingState.completed) {
+      _flushListenTelemetry(completed: true, isErrorSkip: false);
+      if (isAutoplayNotifier.value) unawaited(skipToNext());
+    }
+  }
+
+  void _flushListenTelemetry({
+    required bool completed,
+    required bool isErrorSkip,
+  }) {
+    if (_telemetryFlushedForCurrentSong) return;
+    _telemetryFlushedForCurrentSong = true;
+    _sourceReadyForTelemetry = false;
+    _listeningTime.stop();
+
+    final current = currentSongNotifier.value;
+    if (current == null || isErrorSkip) return;
+
+    final listenedMs = _listeningTime.elapsedMilliseconds;
+    if (listenedMs < 500 && !completed) return;
+
+    final isEarlySkip = !completed && listenedMs >= 500 && listenedMs < 10000;
+    final isFullPlay = completed || listenedMs >= 30000;
+
+    unawaited(
+      db.recordListenOutcome(
+        current.songKey,
+        listenedMs: listenedMs,
+        isEarlySkip: isEarlySkip,
+        isFullPlay: isFullPlay,
+      ).then<void>((_) {
+        historyRevision.value++;
+      }),
+    );
+
+    final updated = current.copyWith(
+      totalListenMs: current.totalListenMs + listenedMs,
+      earlySkipCount: current.earlySkipCount + (isEarlySkip ? 1 : 0),
+      fullPlayCount: current.fullPlayCount + (isFullPlay ? 1 : 0),
+    );
+    _updateSongInQueue(updated);
   }
 
   Future<void> _loadAndPlayAtIndex(int index) async {
     final q = queueNotifier.value;
     if (index < 0 || index >= q.length) return;
 
+    _telemetryFlushedForCurrentSong = false;
+    _sourceReadyForTelemetry = false;
+    _listeningTime
+      ..stop()
+      ..reset();
+    final generation = ++_loadGeneration;
+    isResolvingNotifier.value = false;
     _currentIndex = index;
     var song = q[index];
     currentSongNotifier.value = song;
@@ -288,6 +350,7 @@ class EchoTubeAudioHandler extends BaseAudioHandler
             qualityNotifier.value != AudioQuality.high) {
           isResolvingNotifier.value = true;
           final track = await jiosaavn.resolveTrackForSong(song);
+          if (generation != _loadGeneration) return;
           final resolvedUrl = track?.bestUrlForQuality(qualityNotifier.value);
           if (resolvedUrl != null && resolvedUrl.isNotEmpty) {
             streamUrl = resolvedUrl;
@@ -300,7 +363,8 @@ class EchoTubeAudioHandler extends BaseAudioHandler
               imageUrl: resolvedImage,
             );
             _updateSongInQueue(song);
-            await db.upsertSong(song);
+            await db.updateStreamAndImage(song.songKey,
+                streamUrl: song.streamUrl, imageUrl: song.imageUrl);
           }
           isResolvingNotifier.value = false;
         }
@@ -309,20 +373,30 @@ class EchoTubeAudioHandler extends BaseAudioHandler
           throw StateError('No playable stream found for ${song.title}');
         }
 
+        if (generation != _loadGeneration) return;
         await _player
             .setAudioSource(AudioSource.uri(Uri.parse(streamUrl)))
             .timeout(const Duration(seconds: 15));
       }
 
+      if (generation != _loadGeneration) return;
       _autoSkipCount = 0;
       mediaItem.add(_toMediaItem(song, duration: _player.duration));
       await db.recordPlay(song.songKey);
+      historyRevision.value++;
+      if (generation != _loadGeneration) return;
+      _sourceReadyForTelemetry = true;
+      if (_player.playing && _player.processingState == ProcessingState.ready) {
+        _listeningTime.start();
+      }
       await _player.play();
-      _preResolveUpcoming();
+      if (generation == _loadGeneration) _preResolveUpcoming();
     } catch (e) {
+      if (generation != _loadGeneration) return;
       isResolvingNotifier.value = false;
       _autoSkipCount += 1;
       if (_autoSkipCount <= _maxAutoSkipFailures && q.length > 1) {
+        _flushListenTelemetry(completed: false, isErrorSkip: true);
         final nextIndex = (_currentIndex + 1) % q.length;
         await _loadAndPlayAtIndex(nextIndex);
       } else {
@@ -365,7 +439,8 @@ class EchoTubeAudioHandler extends BaseAudioHandler
               imageUrl: image,
             );
             _updateSongInQueue(updated);
-            await db.upsertSong(updated);
+            await db.updateStreamAndImage(updated.songKey,
+                streamUrl: updated.streamUrl, imageUrl: updated.imageUrl);
           }
         }).catchError((_) {
           // Ignore background pre-resolution failures.
@@ -466,5 +541,6 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     qualityNotifier.dispose();
     isResolvingNotifier.dispose();
     errorNotifier.dispose();
+    historyRevision.dispose();
   }
 }

@@ -1,7 +1,9 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import categorizedSongsData from './categorized_songs.json';
 import ThemeToggle from './ThemeToggle';
 import InstallBanner from './InstallBanner';
+import PeacefulMusic from './PeacefulMusic';
+import { loadTaste, recommendSongs, saveTaste, songKey, updateTaste } from './taste';
 import { useMediaSession } from './hooks/useMediaSession';
 import { searchSongs, getBestImage, getBestStreamUrl, getTrackArtists, mapApiTrackToSong } from './api/jiosaavn';
 import {
@@ -46,10 +48,6 @@ function formatTime(seconds) {
   const mins = Math.floor(seconds / 60);
   const secs = Math.floor(seconds % 60);
   return `${mins}:${secs.toString().padStart(2, '0')}`;
-}
-
-function songKey(song) {
-  return `${song.Title || ''}::${song.Artist || ''}`.toLowerCase();
 }
 
 function dedupeSongs(songs) {
@@ -187,7 +185,7 @@ function SongRow({ song, onPlay, onRemove, isActive }) {
           <p>{song.Artist || 'Unknown artist'}</p>
         </div>
       </button>
-      <button
+      {onRemove && <button
         type="button"
         className="song-remove-btn"
         onClick={() => onRemove(song)}
@@ -197,7 +195,7 @@ function SongRow({ song, onPlay, onRemove, isActive }) {
         <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" />
         </svg>
-      </button>
+      </button>}
     </div>
   );
 }
@@ -226,6 +224,14 @@ function SearchResultRow({ track, onSelect }) {
 function App() {
   const [songs, setSongs] = useState([]);
   const [activeCategory, setActiveCategory] = useState('Happy');
+  const [section, setSection] = useState('mood');
+  const [selectedVideo, setSelectedVideo] = useState(null);
+  const [taste, setTaste] = useState(loadTaste);
+  const [recommendationQueue, setRecommendationQueue] = useState(null);
+  const recommendedSongs = useMemo(() => recommendSongs(songs, taste), [songs, taste]);
+  const playbackRequest = useRef(0);
+  const youtubeActive = useRef(false);
+  const pendingListen = useRef(null);
   const [currentSong, setCurrentSong] = useState(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -256,6 +262,28 @@ function App() {
   // latest intended play state without re-subscribing.
   const isPlayingRef = useRef(false);
   const playRetryTimerRef = useRef(null);
+
+  useEffect(() => { saveTaste(taste); }, [taste]);
+
+  const recordListen = () => {
+    const song = pendingListen.current;
+    if (song && !youtubeActive.current) {
+      pendingListen.current = null;
+      setTaste(prev => updateTaste(prev, song, 'play'));
+    }
+  };
+
+  const pauseForYouTube = (videoId) => {
+    playbackRequest.current += 1;
+    pendingListen.current = null;
+    youtubeActive.current = true;
+    isPlayingRef.current = false;
+    clearTimeout(playRetryTimerRef.current);
+    audioRef.current?.pause();
+    if (isNative) nativePause();
+    setIsPlaying(false);
+    setSelectedVideo(videoId);
+  };
 
   useEffect(() => {
     if (theme === 'light') {
@@ -361,11 +389,16 @@ function App() {
     };
   }, [searchQuery]);
 
-  const categorySongs = songs.filter(s => s.Category === activeCategory);
+  const categorySongs = section === 'for-you'
+    ? recommendationQueue || recommendedSongs
+    : songs.filter(s => s.Category === activeCategory);
   const isSearchMode = searchQuery.trim().length > 0;
 
-  const handleCategoryChange = (category) => {
+  const changeSection = (next, category = activeCategory) => {
+    setSection(next);
     setActiveCategory(category);
+    setSelectedVideo(null);
+    setRecommendationQueue(null);
     setIsShuffle(false);
     shuffleQueueRef.current = [];
     setSearchQuery('');
@@ -373,6 +406,8 @@ function App() {
   };
 
   const startSongPlayback = (song, streamUrl, image) => {
+    const request = playbackRequest.current;
+    pendingListen.current = song.apiData ? { ...song, Category: undefined } : song;
     queuePosRef.current = song;
     autoSkipCountRef.current = 0;
     setCurrentSong({
@@ -384,7 +419,13 @@ function App() {
 
     if (isNative) {
       nativePlay(song, streamUrl).then((ok) => {
-        if (!ok) {
+        if (request !== playbackRequest.current) {
+          if (youtubeActive.current) nativePause();
+          return;
+        }
+        if (ok) {
+          recordListen();
+        } else {
           console.warn('Native playback failed for', song.Title);
           setIsPlaying(false);
         }
@@ -445,6 +486,9 @@ function App() {
   };
 
   const searchAndPlay = async (song, preloadedImgUrl, isAutoPlay = false) => {
+    if (isAutoPlay && youtubeActive.current) return;
+    youtubeActive.current = false;
+    const request = ++playbackRequest.current;
     const key = songKey(song);
     const cached = nextTrackCacheRef.current.get(key);
     if (cached?.streamUrl) {
@@ -466,6 +510,7 @@ function App() {
         track = fallbackResults[0];
       }
 
+      if (request !== playbackRequest.current) return;
       if (track) {
         const streamUrl = getBestStreamUrl(track.downloadUrl);
 
@@ -487,6 +532,7 @@ function App() {
         else alert('Song not found on JioSaavn');
       }
     } catch (err) {
+      if (request !== playbackRequest.current) return;
       console.error('Failed to fetch song:', song.Title, err);
       if (isAutoPlay) autoSkipToNext(song);
       else alert('Failed to fetch song from JioSaavn');
@@ -501,7 +547,10 @@ function App() {
       return;
     }
     // Small gap so a run of unplayable songs can't tight-loop the whole queue.
-    setTimeout(() => playNext(failedSong), 400);
+    const request = playbackRequest.current;
+    setTimeout(() => {
+      if (request === playbackRequest.current) playNext(failedSong);
+    }, 400);
   };
 
   const previewSearchTrack = (track) => {
@@ -512,26 +561,12 @@ function App() {
     }
 
     const previewSong = mapApiTrackToSong(track, activeCategory);
+    playbackRequest.current += 1;
+    youtubeActive.current = false;
     setPendingTrack(track);
     setIsShuffle(false);
     shuffleQueueRef.current = [];
-    queuePosRef.current = previewSong;
-    autoSkipCountRef.current = 0;
-    setCurrentSong({
-      ...previewSong,
-      apiData: track,
-      streamUrl,
-    });
-    setIsPlaying(true);
-
-    if (isNative) {
-      nativePlay(previewSong, streamUrl).then((ok) => {
-        if (!ok) {
-          console.warn('Native preview failed for', previewSong.Title);
-          setIsPlaying(false);
-        }
-      });
-    }
+    startSongPlayback({ ...previewSong, apiData: track }, streamUrl);
   };
 
   const addPendingToCategory = (category) => {
@@ -561,6 +596,7 @@ function App() {
     postToLocalFile(newSong);
 
     setActiveCategory(category);
+    setSection('mood');
     setIsShuffle(false);
     shuffleQueueRef.current = [];
     queuePosRef.current = newSong;
@@ -637,7 +673,7 @@ function App() {
     let cancelled = false;
 
     const attemptPlay = () => {
-      if (cancelled) return;
+      if (cancelled || youtubeActive.current) return;
       audio.play().catch(() => {
         if (!cancelled) {
           playRetryTimerRef.current = setTimeout(attemptPlay, 800);
@@ -722,6 +758,7 @@ function App() {
 
   const togglePlay = () => {
     if (!currentSong) return;
+    youtubeActive.current = false;
     if (isNative) {
       if (isPlaying) nativePause();
       else nativeResume();
@@ -730,7 +767,7 @@ function App() {
   };
 
   const playNext = (fromSong = null) => {
-    if (categorySongs.length === 0) return;
+    if (youtubeActive.current || categorySongs.length === 0) return;
 
     const base = fromSong || queuePosRef.current || currentSong;
     if (!base) return;
@@ -755,17 +792,11 @@ function App() {
 
     if (!nextSong) return;
 
-    const cached = nextTrackCacheRef.current.get(songKey(nextSong));
-    if (cached?.streamUrl) {
-      startSongPlayback(nextSong, cached.streamUrl, cached.image);
-      return;
-    }
-
     searchAndPlay(nextSong, undefined, true);
   };
 
   const playPrev = () => {
-    if (categorySongs.length === 0) return;
+    if (youtubeActive.current || categorySongs.length === 0) return;
     const base = queuePosRef.current || currentSong;
     if (!base) return;
     const currentIndex = categorySongs.findIndex(s => songKey(s) === songKey(base));
@@ -801,7 +832,7 @@ function App() {
   };
 
   const handlePlay = useCallback(() => {
-    if (currentSong) setIsPlaying(true);
+    if (currentSong && !youtubeActive.current) setIsPlaying(true);
   }, [currentSong]);
 
   const handlePause = useCallback(() => {
@@ -840,13 +871,17 @@ function App() {
   });
   nativeHandlersRef.current = {
     onEnded: () => {
+      if (youtubeActive.current) return;
       if (pendingTrack) {
         nativeSeek(0).then(() => nativeResume());
         return;
       }
       playNext();
     },
-    onPlaying: () => setIsPlaying(true),
+    onPlaying: () => {
+      if (youtubeActive.current) nativePause();
+      else setIsPlaying(true);
+    },
     onPaused: () => setIsPlaying(false),
   };
 
@@ -909,7 +944,10 @@ function App() {
             className="search-input"
             placeholder="Search for a song…"
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={(e) => {
+              if (e.target.value.trim()) setSelectedVideo(null);
+              setSearchQuery(e.target.value);
+            }}
             aria-label="Search for a song"
           />
           {searchQuery && (
@@ -927,7 +965,7 @@ function App() {
           )}
         </div>
 
-        <div className="category-buttons" role="tablist" aria-label="Mood categories">
+        <div className="category-buttons" role="tablist" aria-label="Music collections">
           {CATEGORIES.map(category => {
             const count = songs.filter(s => s.Category === category).length;
             return (
@@ -935,19 +973,31 @@ function App() {
                 key={category}
                 type="button"
                 role="tab"
-                aria-selected={activeCategory === category}
-                className={`category-btn category-btn-${category.toLowerCase()} ${activeCategory === category ? 'active' : ''}`}
-                onClick={() => handleCategoryChange(category)}
+                aria-selected={section === 'mood' && activeCategory === category}
+                className={`category-btn category-btn-${category.toLowerCase()} ${section === 'mood' && activeCategory === category ? 'active' : ''}`}
+                onClick={() => changeSection('mood', category)}
               >
                 <span className="category-btn-label">{category}</span>
                 <span className="category-btn-count">{count}</span>
               </button>
             );
           })}
+          <button type="button" role="tab" aria-label="Peaceful Music" aria-selected={section === 'peaceful'}
+            className="collection-tab classics-tab" onClick={() => changeSection('peaceful')}>
+            <span className="collection-name">Peaceful Music</span>
+            <span className="collection-source">Essential Classics</span>
+            <span className="vinyl-art" aria-hidden="true" />
+          </button>
+          <button type="button" role="tab" aria-label="For You" aria-selected={section === 'for-you'}
+            className="collection-tab picks-tab" onClick={() => changeSection('for-you')}>
+            <span className="collection-name">For You</span>
+            <span className="collection-source">Recommendations</span>
+            <span className="picks-wave" aria-hidden="true"><i /><i /><i /><i /><i /></span>
+          </button>
         </div>
       </header>
 
-      <main className="main-content">
+      <main className="main-content collection-view" key={isSearchMode ? 'search' : section === 'mood' ? activeCategory : section}>
         {isSearchMode ? (
           <>
             <div className="section-header">
@@ -979,6 +1029,27 @@ function App() {
               </div>
             )}
           </>
+        ) : section === 'peaceful' ? (
+          <PeacefulMusic selected={selectedVideo}
+            onSelect={id => id ? pauseForYouTube(id) : setSelectedVideo(null)}
+            onOpenYouTube={() => pauseForYouTube(null)} />
+        ) : section === 'for-you' ? (
+          <section aria-labelledby="recommendations-title">
+            <div className="section-header"><h2 id="recommendations-title">For You</h2></div>
+            <p className="collection-description">{Object.keys(taste).length
+              ? 'Selected from your library using the artists and moods you play and like.'
+              : 'Start with a mix of moods. Play or like songs to personalize your picks.'}</p>
+            <div className="song-list">
+              {recommendedSongs.map(song => (
+                <SongRow key={songKey(song)} song={song}
+                  isActive={!!currentSong && songKey(currentSong) === songKey(song)}
+                  onPlay={(pick, image) => {
+                    setRecommendationQueue(recommendedSongs);
+                    searchAndPlay(pick, image);
+                  }} />
+              ))}
+            </div>
+          </section>
         ) : (
           <>
             <div className="section-header">
@@ -1071,7 +1142,7 @@ function App() {
         </div>
       )}
 
-      <div className={`bottom-player glass ${isPlaying ? 'playing' : ''}`}>
+      {!selectedVideo && <div className={`bottom-player glass ${isPlaying ? 'playing' : ''}`}>
         <div className="now-playing-info">
           <div className={`now-playing-art ${isPlaying ? 'breathing' : ''}`}>
             {currentSong?.image ? (
@@ -1085,6 +1156,16 @@ function App() {
             <h3>{currentSong ? currentSong.Title : 'No track playing'}</h3>
             <p>{currentSong ? currentSong.Artist : 'Pick a song to start'}</p>
           </div>
+          {currentSong && (
+            <button type="button" className="icon-btn like-song"
+              aria-label={`Like ${currentSong.Title}`} aria-pressed={!!taste[songKey(currentSong)]?.liked}
+              onClick={() => setTaste(prev => updateTaste(prev,
+                pendingTrack ? { ...currentSong, Category: undefined } : currentSong, 'like'))}>
+              <svg width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.65" aria-hidden="true">
+                <path d="M20.8 4.7a5.5 5.5 0 0 0-7.8 0L12 5.8l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.5a5.5 5.5 0 0 0 0-7.8Z" />
+              </svg>
+            </button>
+          )}
         </div>
 
         <div className="player-controls">
@@ -1102,7 +1183,7 @@ function App() {
             >
               <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z" /></svg>
             </button>
-            <button type="button" className="icon-btn" onClick={playPrev} aria-label="Previous song">
+            <button type="button" className="icon-btn" onClick={() => { youtubeActive.current = false; playPrev(); }} aria-label="Previous song">
               <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z" /></svg>
             </button>
             <button type="button" className="icon-btn primary" onClick={togglePlay} aria-label={isPlaying ? 'Pause' : 'Play'}>
@@ -1112,7 +1193,7 @@ function App() {
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
               )}
             </button>
-            <button type="button" className="icon-btn" onClick={playNext} aria-label="Next song">
+            <button type="button" className="icon-btn" onClick={() => { youtubeActive.current = false; playNext(); }} aria-label="Next song">
               <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" /></svg>
             </button>
           </div>
@@ -1125,7 +1206,7 @@ function App() {
             <span>{formatTime(duration)}</span>
           </div>
         </div>
-      </div>
+      </div>}
 
       <audio
         ref={audioRef}
@@ -1134,6 +1215,7 @@ function App() {
         preload={isBatterySaver ? 'none' : 'auto'}
         onTimeUpdate={handleTimeUpdate}
         onLoadedMetadata={handleTimeUpdate}
+        onPlaying={recordListen}
         onCanPlay={handleAudioCanPlay}
         onEnded={handleEnded}
         onError={handleAudioError}

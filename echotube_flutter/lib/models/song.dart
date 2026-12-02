@@ -29,6 +29,9 @@ class Song {
     this.isRemoved = false,
     this.isLiked = false,
     this.playCount = 0,
+    this.totalListenMs = 0,
+    this.earlySkipCount = 0,
+    this.fullPlayCount = 0,
     this.lastPlayedAt,
     required this.createdAt,
     this.pendingSync = false,
@@ -49,6 +52,9 @@ class Song {
   final bool isRemoved;
   final bool isLiked;
   final int playCount;
+  final int totalListenMs;
+  final int earlySkipCount;
+  final int fullPlayCount;
   final int? lastPlayedAt;
   final int createdAt;
   final bool pendingSync;
@@ -79,6 +85,9 @@ class Song {
     bool? isRemoved,
     bool? isLiked,
     int? playCount,
+    int? totalListenMs,
+    int? earlySkipCount,
+    int? fullPlayCount,
     int? lastPlayedAt,
     bool clearLastPlayedAt = false,
     int? createdAt,
@@ -101,6 +110,9 @@ class Song {
       isRemoved: isRemoved ?? this.isRemoved,
       isLiked: isLiked ?? this.isLiked,
       playCount: playCount ?? this.playCount,
+      totalListenMs: totalListenMs ?? this.totalListenMs,
+      earlySkipCount: earlySkipCount ?? this.earlySkipCount,
+      fullPlayCount: fullPlayCount ?? this.fullPlayCount,
       lastPlayedAt:
           clearLastPlayedAt ? null : (lastPlayedAt ?? this.lastPlayedAt),
       createdAt: createdAt ?? this.createdAt,
@@ -162,6 +174,9 @@ class Song {
       isRemoved: (map['is_removed'] as int? ?? 0) == 1,
       isLiked: (map['is_liked'] as int? ?? 0) == 1,
       playCount: map['play_count'] as int? ?? 0,
+      totalListenMs: map['total_listen_ms'] as int? ?? 0,
+      earlySkipCount: map['early_skip_count'] as int? ?? 0,
+      fullPlayCount: map['full_play_count'] as int? ?? 0,
       lastPlayedAt: map['last_played_at'] as int?,
       createdAt: map['created_at'] as int,
       pendingSync: (map['pending_sync'] as int? ?? 0) == 1,
@@ -185,6 +200,9 @@ class Song {
       'is_removed': isRemoved ? 1 : 0,
       'is_liked': isLiked ? 1 : 0,
       'play_count': playCount,
+      'total_listen_ms': totalListenMs,
+      'early_skip_count': earlySkipCount,
+      'full_play_count': fullPlayCount,
       'last_played_at': lastPlayedAt,
       'created_at': createdAt,
       'pending_sync': pendingSync ? 1 : 0,
@@ -216,13 +234,16 @@ class Song {
         other.isRemoved == isRemoved &&
         other.isLiked == isLiked &&
         other.playCount == playCount &&
+        other.totalListenMs == totalListenMs &&
+        other.earlySkipCount == earlySkipCount &&
+        other.fullPlayCount == fullPlayCount &&
         other.lastPlayedAt == lastPlayedAt &&
         other.createdAt == createdAt &&
         other.pendingSync == pendingSync;
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
         songKey,
         title,
         artist,
@@ -238,8 +259,11 @@ class Song {
         isRemoved,
         isLiked,
         playCount,
+        totalListenMs,
+        earlySkipCount,
+        fullPlayCount,
         lastPlayedAt,
         createdAt,
         pendingSync,
-      );
+      ]);
 }

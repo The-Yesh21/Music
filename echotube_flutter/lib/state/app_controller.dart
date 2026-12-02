@@ -43,11 +43,13 @@ class AppController extends ChangeNotifier {
   List<String> _topArtists = const [];
   List<String> _topGenres = const [];
   List<RecommendedSong> _recommendedLibrary = const [];
+  List<RecommendedSong> _timeOfDayRecommendations = const [];
   List<DiscoveredRecommendation> _discoveredRecommendations = const [];
   List<EmotionCollection> _emotionCollections = const [];
   List<Song> _sessionWalkInStack = const [];
   final Random _random = Random();
   bool _isDiscovering = false;
+  bool _refreshDiscoveryAgain = false;
 
   List<Song> get songs => _songs;
   bool get isLoading => _isLoading;
@@ -58,10 +60,16 @@ class AppController extends ChangeNotifier {
   List<String> get topArtists => _topArtists;
   List<String> get topGenres => _topGenres;
   List<RecommendedSong> get recommendedLibrary => _recommendedLibrary;
+  List<RecommendedSong> get timeOfDayRecommendations =>
+      _timeOfDayRecommendations;
+  DayPhase get currentDayPhase => TasteEngine.instance.currentDayPhase();
   List<DiscoveredRecommendation> get discoveredRecommendations =>
       _discoveredRecommendations;
   List<EmotionCollection> get emotionCollections => _emotionCollections;
   bool get isDiscovering => _isDiscovering;
+
+  SongInsight insightFor(Song song) =>
+      TasteEngine.instance.analyzeSongInsight(song);
 
   List<Song> get likedSongs =>
       _songs.where((s) => !s.isRemoved && s.isLiked).toList();
@@ -93,6 +101,10 @@ class AppController extends ChangeNotifier {
       var taken = 0;
       for (final s in copy) {
         if (stack.length >= 18 || taken >= maxTake) return;
+        if (s.earlySkipCount >= 2 ||
+            (s.earlySkipCount > s.fullPlayCount && !s.isLiked)) {
+          continue;
+        }
         if (!s.isRemoved && seen.add(s.songKey)) {
           stack.add(s);
           taken += 1;
@@ -102,8 +114,11 @@ class AppController extends ChangeNotifier {
 
     final unplayed =
         _songs.where((s) => !s.isRemoved && s.playCount == 0).toList();
-    addShuffled(newlyAddedSongs, 6);
-    addShuffled(unplayed, 6);
+    final timePicks =
+        _timeOfDayRecommendations.map((r) => r.song).toList();
+    addShuffled(timePicks, 6);
+    addShuffled(newlyAddedSongs, 5);
+    addShuffled(unplayed, 5);
     addShuffled(likedSongs, 4);
     addShuffled(_songs, 18);
     stack.shuffle(_random);
@@ -159,12 +174,13 @@ class AppController extends ChangeNotifier {
     }
 
     // Auto-start the walk-in stack if nothing is currently playing.
+    audioHandler.currentSongNotifier.addListener(_onCurrentSongChanged);
+    audioHandler.historyRevision.addListener(_onHistoryChanged);
     final stack = walkInStackSongs;
     if (audioHandler.currentSongNotifier.value == null && stack.isNotEmpty) {
       unawaited(audioHandler.playQueue(stack, startIndex: 0, shuffle: false));
     }
 
-    audioHandler.currentSongNotifier.addListener(_onCurrentSongChanged);
     unawaited(refreshDiscovery());
     unawaited(syncNow());
   }
@@ -174,10 +190,26 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> _onHistoryChanged() async {
+    await _reloadFromDb();
+    notifyListeners();
+  }
+
   void _recomputeRecommendations() {
+    final currentSong = audioHandler.currentSongNotifier.value;
+    final profile =
+        TasteEngine.instance.buildProfile(_songs, currentSong: currentSong);
+    _topArtists = profile.topArtists;
+    _topGenres = profile.topGenres;
     _recommendedLibrary = TasteEngine.instance.recommendFromLibrary(
       _songs,
-      currentSong: audioHandler.currentSongNotifier.value,
+      currentSong: currentSong,
+      tasteProfile: profile,
+      limit: 15,
+    );
+    _timeOfDayRecommendations = TasteEngine.instance.recommendForTimeOfDay(
+      _songs,
+      currentSong: currentSong,
       limit: 15,
     );
     _emotionCollections = TasteEngine.instance.segregateByEmotion(_songs);
@@ -187,7 +219,11 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> refreshDiscovery() async {
-    if (_isDiscovering || _songs.isEmpty) return;
+    if (_songs.isEmpty) return;
+    if (_isDiscovering) {
+      _refreshDiscoveryAgain = true;
+      return;
+    }
     _isDiscovering = true;
     notifyListeners();
     try {
@@ -203,16 +239,15 @@ class AppController extends ChangeNotifier {
     } finally {
       _isDiscovering = false;
       notifyListeners();
+      if (_refreshDiscoveryAgain) {
+        _refreshDiscoveryAgain = false;
+        unawaited(refreshDiscovery());
+      }
     }
   }
 
   Future<void> _reloadFromDb() async {
-    final loaded = await db.getAllSongs();
-    final artists = await db.getTopArtists();
-    final genres = await db.getTopGenres();
-    _songs = loaded.where((s) => !s.isRemoved).toList();
-    _topArtists = artists.map((e) => e.key).toList();
-    _topGenres = genres.map((e) => e.key).toList();
+    _songs = await db.getAllSongs();
     _recomputeRecommendations();
   }
 
@@ -234,15 +269,8 @@ class AppController extends ChangeNotifier {
   Future<void> playSong(Song song, {List<Song>? queue}) async {
     final targetQueue =
         (queue != null && queue.isNotEmpty) ? queue : <Song>[song];
+    await db.insertSongIfMissing(song);
     await audioHandler.playSong(song, contextQueue: targetQueue);
-
-    final updated = song.copyWith(
-      playCount: song.playCount + 1,
-      lastPlayedAt: DateTime.now().millisecondsSinceEpoch,
-    );
-    await db.upsertSong(updated);
-    await _reloadFromDb();
-    notifyListeners();
   }
 
   Future<void> playCategory(String category, {bool shuffle = false}) async {
@@ -278,21 +306,26 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> toggleLike(Song song) async {
-    final newLiked = !song.isLiked;
+    final stored =
+        _songs.where((s) => s.songKey == song.songKey).firstOrNull ?? song;
+    final newLiked = !stored.isLiked;
+    await db.insertSongIfMissing(stored);
     await db.toggleLike(song.songKey, newLiked);
-    final updated = song.copyWith(isLiked: newLiked);
-    _songs = _songs
-        .map((s) => s.songKey == song.songKey ? updated : s)
-        .toList();
+    await _reloadFromDb();
     if (audioHandler.currentSongNotifier.value?.songKey == song.songKey) {
-      audioHandler.currentSongNotifier.value = updated;
+      audioHandler.currentSongNotifier.value =
+          audioHandler.currentSongNotifier.value!.copyWith(isLiked: newLiked);
     }
     notifyListeners();
+    unawaited(refreshDiscovery());
   }
 
   Future<void> removeSong(Song song) async {
     await db.markRemoved(song.songKey, true);
     _songs = _songs.where((s) => s.songKey != song.songKey).toList();
+    _sessionWalkInStack =
+        _sessionWalkInStack.where((s) => s.songKey != song.songKey).toList();
+    _recomputeRecommendations();
     notifyListeners();
   }
 
@@ -306,7 +339,7 @@ class AppController extends ChangeNotifier {
           pendingSync: true,
           createdAt: DateTime.now().millisecondsSinceEpoch,
         );
-    await db.upsertSong(song);
+    await db.saveCustomSong(song);
     await _reloadFromDb();
     notifyListeners();
     unawaited(CloudSyncService.instance.pushSongToCloud(song));
@@ -429,6 +462,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     audioHandler.currentSongNotifier.removeListener(_onCurrentSongChanged);
+    audioHandler.historyRevision.removeListener(_onHistoryChanged);
     themeNotifier.dispose();
     super.dispose();
   }

@@ -100,6 +100,56 @@ class DiscoveredRecommendation {
   final String reason;
 }
 
+enum DayPhase {
+  morning(
+    'Morning Energy • Cortisol & Dopamine',
+    'High-tempo tracks to match your Cortisol Awakening Response and boost dopamine alertness.',
+    Icons.wb_sunny_rounded,
+    Color(0xFFFF6B2C),
+  ),
+  afternoon(
+    'Afternoon Flow • Focus & Groove',
+    'Steady rhythmic tracks to sustain dopamine focus and prevent the midday slump.',
+    Icons.bolt_rounded,
+    Color(0xFFF59E0B),
+  ),
+  evening(
+    'Evening Unwind • Cortisol Reset',
+    'Soulful and nostalgic melodies that lower daytime cortisol and aid emotional processing.',
+    Icons.wb_twilight_rounded,
+    Color(0xFFEC4899),
+  ),
+  night(
+    'Late Night Calm • Parasympathetic Rest',
+    'Low-arousal lo-fi, acoustic, and gentle songs that ease heart rate for sleep readiness.',
+    Icons.nights_stay_rounded,
+    Color(0xFF6366F1),
+  );
+
+  const DayPhase(this.title, this.mentalAdvantage, this.icon, this.color);
+
+  final String title;
+  final String mentalAdvantage;
+  final IconData icon;
+  final Color color;
+}
+
+class SongInsight {
+  const SongInsight({
+    required this.feeling,
+    required this.intention,
+    required this.message,
+    required this.mentalBenefit,
+    required this.emotion,
+  });
+
+  final String feeling;
+  final String intention;
+  final String message;
+  final String mentalBenefit;
+  final EmotionCluster emotion;
+}
+
 /// On-device recommendation engine that builds a weighted taste profile
 /// from the user's library, likes, play history, and currently playing track.
 class TasteEngine {
@@ -149,11 +199,17 @@ class TasteEngine {
 
     for (final song in library) {
       if (song.isRemoved) continue;
-      var w = 1.0;
+      var w = 0.0;
       if (song.isLiked) w += 4.0;
       if (song.isCustom) w += 2.0;
       if (song.playCount > 0) {
         w += (song.playCount.clamp(1, 10)) * 1.2;
+      }
+      if (song.totalListenMs > 0) {
+        w += (song.totalListenMs / 60000.0).clamp(0.0, 6.0) * 1.5;
+      }
+      if (song.fullPlayCount > 0) {
+        w += song.fullPlayCount * 2.0;
       }
       if (song.lastPlayedAt != null) {
         final age = nowMs - song.lastPlayedAt!;
@@ -163,18 +219,23 @@ class TasteEngine {
           w += 1.0;
         }
       }
-      addWeight(song, w);
+      if (!song.isLiked && song.earlySkipCount > 0) {
+        w = (w - song.earlySkipCount * 3.0).clamp(-6.0, double.infinity);
+      }
+      if (w != 0) addWeight(song, w);
     }
 
     if (currentSong != null) {
       addWeight(currentSong, 5.5);
     }
 
-    final sortedArtists = artistScores.entries.toList()
+    final sortedArtists = artistScores.entries.where((e) => e.value > 0).toList()
       ..sort((a, b) => b.value.compareTo(a.value));
-    final sortedGenres = genreScores.entries.toList()
+    final sortedGenres = genreScores.entries.where((e) => e.value > 0).toList()
       ..sort((a, b) => b.value.compareTo(a.value));
-    final sortedCategories = categoryScores.entries.toList()
+    final sortedCategories = categoryScores.entries
+        .where((e) => e.value > 0)
+        .toList()
       ..sort((a, b) => b.value.compareTo(a.value));
 
     return TasteProfile(
@@ -200,9 +261,11 @@ class TasteEngine {
   List<RecommendedSong> recommendFromLibrary(
     List<Song> library, {
     Song? currentSong,
+    TasteProfile? tasteProfile,
     int limit = 15,
   }) {
-    final profile = buildProfile(library, currentSong: currentSong);
+    final profile =
+        tasteProfile ?? buildProfile(library, currentSong: currentSong);
     final currentArtists = currentSong != null
         ? currentSong.artist
             .split(',')
@@ -222,6 +285,10 @@ class TasteEngine {
     for (final song in library) {
       if (song.isRemoved) continue;
       if (currentSong != null && song.songKey == currentSong.songKey) continue;
+      if (song.earlySkipCount >= 2 ||
+          (song.earlySkipCount > song.fullPlayCount && !song.isLiked)) {
+        continue;
+      }
 
       var score = 0.0;
       String? reason;
@@ -239,10 +306,8 @@ class TasteEngine {
           reason ??= 'More from $a';
         }
         final artistAffinity = profile.artistScores[lower] ?? 0;
-        if (artistAffinity > 0) {
-          score += artistAffinity * 1.4;
-          reason ??= 'Because you listen to $a';
-        }
+        score += artistAffinity * 1.4;
+        if (artistAffinity > 0) reason ??= 'More from $a';
       }
 
       if (currentSong != null &&
@@ -250,7 +315,8 @@ class TasteEngine {
         score += 3.5;
         reason ??= 'Matches ${currentSong.category} vibe';
       }
-      score += (profile.categoryScores[song.category] ?? 0) * 0.25;
+      final categoryAffinity = profile.categoryScores[song.category] ?? 0;
+      score += categoryAffinity * 0.25;
 
       for (final g in _splitTokens(song.genre)) {
         final lower = g.toLowerCase();
@@ -258,7 +324,9 @@ class TasteEngine {
           score += 3.0;
           reason ??= 'Similar $g sound';
         }
-        score += (profile.genreScores[lower] ?? 0) * 0.2;
+        final affinity = profile.genreScores[lower] ?? 0;
+        score += affinity * 0.2;
+        if (affinity > 0) reason ??= 'Matches your $g picks';
       }
 
       for (final m in _splitTokens(song.mood)) {
@@ -267,7 +335,9 @@ class TasteEngine {
           score += 2.5;
           reason ??= 'Similar $m mood';
         }
-        score += (profile.moodScores[lower] ?? 0) * 0.15;
+        final affinity = profile.moodScores[lower] ?? 0;
+        score += affinity * 0.15;
+        if (affinity > 0) reason ??= 'Matches your $m picks';
       }
 
       // Surface fresh/unplayed gems in the user's taste instead of only overplayed tracks.
@@ -277,18 +347,34 @@ class TasteEngine {
         score += 1.5;
       }
 
+      if (song.earlySkipCount == 1 && !song.isLiked) {
+        score -= 12.0;
+      }
+      if (song.fullPlayCount > 0) {
+        score += song.fullPlayCount * 1.5;
+      }
+      if (song.totalListenMs > 0) {
+        score += (song.totalListenMs / 60000.0).clamp(0.0, 4.0);
+      }
+
       if (score > 0) {
         scored.add(
           RecommendedSong(
             song: song,
             score: score,
-            reason: reason ?? 'Picked for your ${song.category} taste',
+            reason: reason ??
+                (categoryAffinity > 0
+                    ? 'More from your ${song.category} picks'
+                    : 'Explore ${song.category} music'),
           ),
         );
       }
     }
 
-    scored.sort((a, b) => b.score.compareTo(a.score));
+    scored.sort((a, b) {
+      final byScore = b.score.compareTo(a.score);
+      return byScore != 0 ? byScore : a.song.songKey.compareTo(b.song.songKey);
+    });
     return scored.take(limit).toList();
   }
 
@@ -303,8 +389,28 @@ class TasteEngine {
     final service = jiosaavn ?? JioSaavnService.instance;
     final visibleLibrary = allExistingSongs.where((s) => !s.isRemoved).toList();
     final profile = buildProfile(visibleLibrary, currentSong: currentSong);
+    final phase = currentDayPhase();
 
     final queries = <({String query, String reason, String category})>[];
+    if (phase == DayPhase.morning) {
+      queries.addAll(const [
+        (
+          query: 'Without Me Eminem',
+          reason: 'Morning Cortisol & Dopamine boost',
+          category: 'Enjoyment',
+        ),
+        (
+          query: 'Where Have You Been Rihanna',
+          reason: 'High-energy morning ignition',
+          category: 'Enjoyment',
+        ),
+        (
+          query: 'As It Was Harry Styles',
+          reason: 'Upbeat morning momentum',
+          category: 'Happy',
+        ),
+      ]);
+    }
     if (currentSong != null) {
       final firstArtist = currentSong.artist.split(',').first.trim();
       if (firstArtist.isNotEmpty) {
@@ -472,5 +578,240 @@ class TasteEngine {
 
     collections.sort((a, b) => b.songs.length.compareTo(a.songs.length));
     return collections;
+  }
+
+  /// Analyzes a [song]'s title, mood, genre, and category to describe the
+  /// feeling it evokes, the creative intention behind it, and its core message.
+  SongInsight analyzeSongInsight(Song song) {
+    final emotion = classifyEmotion(song);
+    final title = song.title.trim().isNotEmpty ? song.title.trim() : 'This track';
+    final rawArtist = song.artist.trim();
+    final hasArtist =
+        rawArtist.isNotEmpty && rawArtist.toLowerCase() != 'unknown artist';
+    final byArtist = hasArtist ? ' by $rawArtist' : '';
+    final moodTokens = _splitTokens(song.mood).toList();
+    final genreTokens = _splitTokens(song.genre).toList();
+    final moodPhrase = moodTokens.isNotEmpty
+        ? moodTokens.take(2).join(' & ').toLowerCase()
+        : song.category.toLowerCase();
+    final genrePhrase =
+        genreTokens.isNotEmpty ? genreTokens.first : song.category;
+
+    final text =
+        '${song.title} ${song.mood} ${song.genre} ${song.category}'.toLowerCase();
+
+    bool hasAny(List<String> keywords) => keywords.any(text.contains);
+
+    final isHeartbreakLoss = hasAny(const [
+      'heartbreak', 'breakup', 'cry', 'tears', 'pain', 'sorrow', 'alone',
+      'lonely', 'miss', 'goodbye', 'broken', 'judai', 'dard', 'tanhai',
+      'bewafa', 'alvida', 'sad',
+    ]);
+    final isDevotionLove = hasAny(const [
+      'love', 'romantic', 'ishq', 'pyaar', 'dil', 'tum', 'jaan', 'mohabbat',
+      'affection', 'forever', 'soulmate', 'crush', 'serenade', 'dua', 'heart',
+    ]);
+    final isLateNightCalm = hasAny(const [
+      'late night', 'midnight', 'night', 'sleep', 'lofi', 'lo-fi', 'ambient',
+      'slowed', 'reverb', 'unplugged', 'calm', 'rain', 'moon', 'dream', 'chill',
+    ]);
+    final isHighEnergy = hasAny(const [
+      'party', 'dance', 'club', 'edm', 'banger', 'hype', 'anthem', 'remix',
+      'celebrat', 'groove', 'pump', 'dj', 'nach', 'josh', 'upbeat', 'energetic',
+    ]);
+    final isNostalgiaReflection = hasAny(const [
+      'nostalgic', 'nostalgia', 'memories', 'memory', 'retro', 'classic',
+      'reflect', 'melanchol', 'acoustic', 'folk', 'yaad', 'bittersweet', 'past',
+    ]);
+    final isSunlitOptimism = hasAny(const [
+      'sunny', 'sunshine', 'bright', 'cheerful', 'smile', 'joy', 'happy',
+      'good vibes', 'refreshing', 'morning', 'hope', 'freedom', 'uplifting',
+    ]);
+
+    if (isHeartbreakLoss ||
+        (emotion == EmotionCluster.heartbreak && !isNostalgiaReflection)) {
+      return SongInsight(
+        feeling: 'Raw vulnerability, quiet ache, and emotional release',
+        intention:
+            'To give voice to unspoken hurt and sit beside you through solitude',
+        message:
+            '"$title"$byArtist leans into a $moodPhrase $genrePhrase pulse to remind you that feeling the weight of loss is part of healing.',
+        mentalBenefit:
+            'Iso-principle regulation: matching sadness co-activates the amygdala & prefrontal cortex to release emotional tension.',
+        emotion: emotion,
+      );
+    }
+
+    if (isDevotionLove ||
+        (emotion == EmotionCluster.warmth && !isNostalgiaReflection)) {
+      return SongInsight(
+        feeling: 'Tender affection, closeness, and heartfelt devotion',
+        intention:
+            'To capture the warmth of cherishing someone deeply without holding back',
+        message:
+            'Through its $moodPhrase $genrePhrase phrasing, "$title"$byArtist speaks to wholehearted commitment and the quiet pull of love.',
+        mentalBenefit:
+            'Engages reward & bonding circuits, increasing oxytocin warmth and lowering HPA-axis stress cortisol.',
+        emotion: emotion,
+      );
+    }
+
+    if (isLateNightCalm || emotion == EmotionCluster.chill) {
+      return SongInsight(
+        feeling: 'Unrushed stillness, late-night ease, and grounded calm',
+        intention:
+            'To slow down a racing mind and create a soft, unbothered headspace',
+        message:
+            '"$title"$byArtist settles into a $moodPhrase $genrePhrase groove made for quiet hours when the noise fades and thoughts clear.',
+        mentalBenefit:
+            'Slows heart rate via neural entrainment, boosts parasympathetic tone, and supports evening melatonin.',
+        emotion: emotion,
+      );
+    }
+
+    if (isHighEnergy || emotion == EmotionCluster.euphoria) {
+      return SongInsight(
+        feeling: 'Electric momentum, confidence, and shared celebration',
+        intention:
+            'To ignite the room, lift your pulse, and turn the moment into a celebration',
+        message:
+            'Driven by a $moodPhrase $genrePhrase rush, "$title"$byArtist pushes you to let go of hesitation and move with the high.',
+        mentalBenefit:
+            'Triggers striatal dopamine surges and morning-aligned alertness, lifting motivation and clearing sluggishness.',
+        emotion: emotion,
+      );
+    }
+
+    if (isNostalgiaReflection || emotion == EmotionCluster.warmth) {
+      return SongInsight(
+        feeling: 'Bittersweet nostalgia, reflection, and lingering memories',
+        intention:
+            'To revisit moments that shaped you and honor how far you have come',
+        message:
+            '"$title"$byArtist carries a $moodPhrase $genrePhrase warmth that brings familiar faces, places, and seasons back into focus.',
+        mentalBenefit:
+            'Connects autobiographical hippocampus memories with reward pathways to ground mood and reduce anxiety.',
+        emotion: emotion,
+      );
+    }
+
+    if (isSunlitOptimism || emotion == EmotionCluster.sunshine) {
+      return SongInsight(
+        feeling: 'Lighthearted joy, clarity, and sunlit optimism',
+        intention:
+            'To brighten your outlook and keep an easy, hopeful rhythm in your step',
+        message:
+            'With its $moodPhrase $genrePhrase lift, "$title"$byArtist celebrates simple joys and fresh-start energy.',
+        mentalBenefit:
+            'Promotes positive cognitive reappraisal and steady dopamine-serotonin tone for daytime focus.',
+        emotion: emotion,
+      );
+    }
+
+    return SongInsight(
+      feeling: 'Balanced $moodPhrase resonance',
+      intention: 'To match your ${song.category.toLowerCase()} headspace',
+      message:
+          '"$title"$byArtist blends $moodPhrase and $genrePhrase textures to fit the moment naturally.',
+      mentalBenefit:
+          'Supports steady emotional regulation and intentional mood alignment.',
+      emotion: emotion,
+    );
+  }
+
+  static bool _isDislikedByEarlySkip(Song song) =>
+      song.earlySkipCount >= 2 ||
+      (song.earlySkipCount > song.fullPlayCount && !song.isLiked);
+
+  /// Returns the current biological/circadian phase for music selection.
+  DayPhase currentDayPhase({DateTime? now}) {
+    final hour = (now ?? DateTime.now()).hour;
+    if (hour >= 6 && hour < 12) return DayPhase.morning;
+    if (hour >= 12 && hour < 17) return DayPhase.afternoon;
+    if (hour >= 17 && hour < 21) return DayPhase.evening;
+    return DayPhase.night;
+  }
+
+  /// Ranks library songs specifically for [now]'s time-of-day neurochemical needs
+  /// (e.g., high-energy cortisol/dopamine tracks in the morning, calm at night).
+  List<RecommendedSong> recommendForTimeOfDay(
+    List<Song> library, {
+    DateTime? now,
+    Song? currentSong,
+    int limit = 15,
+  }) {
+    final phase = currentDayPhase(now: now);
+    final profile = buildProfile(library, currentSong: currentSong);
+    final scored = <RecommendedSong>[];
+
+    for (final song in library) {
+      if (song.isRemoved) continue;
+      if (_isDislikedByEarlySkip(song)) continue;
+
+      final emotion = classifyEmotion(song);
+      var score = 0.0;
+
+      switch (phase) {
+        case DayPhase.morning:
+          if (emotion == EmotionCluster.euphoria) {
+            score += 10.0;
+          } else if (emotion == EmotionCluster.sunshine) {
+            score += 8.0;
+          } else if (emotion == EmotionCluster.warmth) {
+            score += 2.0;
+          } else {
+            score -= 3.0;
+          }
+        case DayPhase.afternoon:
+          if (emotion == EmotionCluster.sunshine ||
+              emotion == EmotionCluster.euphoria) {
+            score += 8.0;
+          } else if (emotion == EmotionCluster.chill) {
+            score += 5.0;
+          } else if (emotion == EmotionCluster.warmth) {
+            score += 4.0;
+          }
+        case DayPhase.evening:
+          if (emotion == EmotionCluster.warmth) {
+            score += 9.0;
+          } else if (emotion == EmotionCluster.chill) {
+            score += 7.0;
+          } else if (emotion == EmotionCluster.heartbreak) {
+            score += 5.0;
+          } else if (emotion == EmotionCluster.sunshine) {
+            score += 4.0;
+          }
+        case DayPhase.night:
+          if (emotion == EmotionCluster.chill) {
+            score += 10.0;
+          } else if (emotion == EmotionCluster.heartbreak ||
+              emotion == EmotionCluster.warmth) {
+            score += 7.0;
+          } else if (emotion == EmotionCluster.euphoria) {
+            score -= 4.0;
+          }
+      }
+
+      if (song.isLiked) score += 2.5;
+      if (song.fullPlayCount > 0) score += song.fullPlayCount * 1.2;
+      if (song.earlySkipCount == 1 && !song.isLiked) score -= 10.0;
+      for (final raw in song.artist.split(',')) {
+        final lower = raw.trim().toLowerCase();
+        if (lower.isNotEmpty) {
+          score += (profile.artistScores[lower] ?? 0) * 0.4;
+        }
+      }
+
+      scored.add(
+        RecommendedSong(
+          song: song,
+          score: score,
+          reason: '${emotion.label} • ${phase.title.split(' • ').first}',
+        ),
+      );
+    }
+
+    scored.sort((a, b) => b.score.compareTo(a.score));
+    return scored.take(limit).toList();
   }
 }

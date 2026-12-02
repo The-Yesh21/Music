@@ -89,11 +89,10 @@ class CloudSyncService {
       for (final song in existingSongs) song.songKey: song,
     };
 
-    final toUpsert = <Song>[];
     for (final cloudSong in cloudSongs) {
       final existing = existingByKey[cloudSong.songKey];
       if (existing == null) {
-        toUpsert.add(cloudSong);
+        await db.insertSongIfMissing(cloudSong);
         continue;
       }
 
@@ -108,17 +107,12 @@ class CloudSyncService {
           (cloudStream != null && cloudStream.isNotEmpty);
 
       if (needsImage || needsStream) {
-        toUpsert.add(
-          existing.copyWith(
-            imageUrl: needsImage ? cloudImage : existingImage,
-            streamUrl: needsStream ? cloudStream : existingStream,
-          ),
+        await db.updateStreamAndImage(
+          existing.songKey,
+          imageUrl: needsImage ? cloudImage : null,
+          streamUrl: needsStream ? cloudStream : null,
         );
       }
-    }
-
-    if (toUpsert.isNotEmpty) {
-      await db.upsertSongs(toUpsert);
     }
   }
 }

@@ -277,46 +277,114 @@ class _TrackHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
+    final insight = controller.insightFor(song);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Expanded(
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    song.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: SpotifyColors.textPrimary,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    song.artist,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: SpotifyColors.textSecondary,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              onPressed: () => controller.toggleLike(song),
+              icon: Icon(
+                song.isLiked ? Icons.favorite : Icons.favorite_border,
+                color: song.isLiked
+                    ? SpotifyColors.spotifyGreen
+                    : SpotifyColors.textPrimary,
+                size: 28,
+              ),
+              tooltip: song.isLiked ? 'Unlike' : 'Like',
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: SpotifyColors.elevated.withValues(alpha: 0.72),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: insight.emotion.color.withValues(alpha: 0.45),
+            ),
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Row(
+                children: [
+                  Icon(
+                    insight.emotion.icon,
+                    size: 14,
+                    color: insight.emotion.color,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '${insight.feeling} • ${insight.intention}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: insight.emotion.color,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
               Text(
-                song.title,
-                maxLines: 1,
+                insight.message,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: SpotifyColors.textPrimary,
-                  fontSize: 22,
-                  fontWeight: FontWeight.w700,
+                  color: SpotifyColors.textSecondary,
+                  fontSize: 11.5,
+                  height: 1.3,
                 ),
               ),
               const SizedBox(height: 4),
               Text(
-                song.artist,
-                maxLines: 1,
+                'Mental benefit: ${insight.mentalBenefit}',
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: SpotifyColors.textSecondary,
-                  fontSize: 15,
+                  color: SpotifyColors.textPrimary.withValues(alpha: 0.85),
+                  fontSize: 11,
                   fontWeight: FontWeight.w500,
+                  height: 1.3,
                 ),
               ),
             ],
           ),
-        ),
-        IconButton(
-          onPressed: () => controller.toggleLike(song),
-          icon: Icon(
-            song.isLiked ? Icons.favorite : Icons.favorite_border,
-            color: song.isLiked
-                ? SpotifyColors.spotifyGreen
-                : SpotifyColors.textPrimary,
-            size: 28,
-          ),
-          tooltip: song.isLiked ? 'Unlike' : 'Like',
         ),
       ],
     );

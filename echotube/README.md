@@ -15,6 +15,12 @@ npx oxlint src     # lint
 
 Deployed to Vercel (serverless API lives in `api/`).
 
+### Peaceful Music
+
+Both clients include the public uploads from [Essential Classics](https://www.youtube.com/@EssentialClassics). Each entry opens the original YouTube recording. Set `YOUTUBE_API_KEY` for the YouTube Data API v3 in the Vercel environment to include future uploads automatically. Without a key, the endpoint serves the bundled catalog. Both clients also carry a local copy for browsing when the API is unavailable.
+
+To refresh both catalog files, install `yt-dlp` in your Python environment and run `python sync_peaceful_music.py` from the repository root. The script fetches video titles and IDs from all public upload tabs.
+
 ## Native build (background audio)
 
 The app ships with a Capacitor wrapper (`android/` and `ios/`) that uses

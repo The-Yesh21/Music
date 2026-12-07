@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 
 import '../models/song.dart';
 import 'jiosaavn_service.dart';
+import 'lyric_search_service.dart';
 import 'youtube_playlist_service.dart';
 
 class SmartSearchResult {
@@ -80,29 +81,114 @@ class SmartSearchService {
       addResult(t, 'Direct Match');
     }
 
-    // 3) YouTube lyrics / phrase / context search when query has >= 2 words
-    //    or direct JioSaavn matches are sparse.
+    // 3) Lyric-snippet search (LRCLIB / Genius) + YouTube phrase fallback
+    //    when query has >= 2 words or direct JioSaavn matches are sparse.
     final wordCount = trimmed.split(RegExp(r'\s+')).length;
     if (wordCount >= 2 || direct.length < 5) {
-      try {
-        final ytCandidates = await _searchYouTubeVideos(trimmed);
-        for (final candidate in ytCandidates.take(4)) {
-          final key = Song.computeKey(candidate.title, candidate.artist);
-          if (seenKeys.contains(key)) continue;
+      if (wordCount >= 2) {
+        try {
+          final lyricHits =
+              await LyricSearchService.instance.searchByLyrics(trimmed);
+          for (final hit in lyricHits.take(4)) {
+            final key = Song.computeKey(hit.title, hit.artist);
+            if (seenKeys.contains(key)) continue;
 
-          final resolved = await JioSaavnService.instance.searchSongs(
-            '${candidate.title} ${candidate.artist}',
-            limit: 2,
-          );
-          if (resolved.isNotEmpty) {
-            addResult(resolved.first, 'Matched via Lyrics / YT');
+            final resolved = await JioSaavnService.instance.resolveTrackForSong(
+              Song(
+                songKey: key,
+                title: hit.title,
+                artist: hit.artist,
+                mood: '',
+                genre: '',
+                category: 'Happy',
+                createdAt: 0,
+              ),
+            );
+            if (resolved != null) {
+              addResult(resolved, 'Matched via Lyrics (${hit.source})');
+            }
           }
+        } catch (_) {
+          // Continue cleanly to YouTube fallback if lyric search is unreachable.
         }
-      } catch (_) {
-        // Keep direct + local results if YouTube search is unreachable.
+      }
+
+      if (results.length < 8) {
+        try {
+          final ytCandidates = await _searchYouTubeVideos(trimmed);
+          for (final candidate in ytCandidates.take(4)) {
+            final key = Song.computeKey(candidate.title, candidate.artist);
+            if (seenKeys.contains(key)) continue;
+
+            final resolved = await JioSaavnService.instance.searchSongs(
+              '${candidate.title} ${candidate.artist}',
+              limit: 2,
+            );
+            if (resolved.isNotEmpty) {
+              addResult(resolved.first, 'Matched via Lyrics / YT');
+            }
+          }
+        } catch (_) {
+          // Keep direct + local + lyric results if YouTube search is unreachable.
+        }
       }
     }
 
+    return results;
+  }
+
+  /// Resolves an identified Track + Artist (from Audio/Hum recognition or Lyrics)
+  /// directly through the JioSaavn search & playback pipeline.
+  Future<List<SmartSearchResult>> searchByIdentifiedTrack({
+    required String title,
+    required String artist,
+    List<Song> localLibrary = const [],
+    String sourceLabel = 'Matched via Audio',
+  }) async {
+    final query = '$title $artist'.trim();
+    if (query.isEmpty) return const [];
+
+    final results = <SmartSearchResult>[];
+    final seenKeys = <String>{};
+
+    void addResult(JioSaavnTrack track, String label) {
+      final key = Song.computeKey(track.title, track.artist);
+      if (seenKeys.add(key)) {
+        results.add(SmartSearchResult(track: track, sourceLabel: label));
+      }
+    }
+
+    final lowerTitle = title.trim().toLowerCase();
+    for (final song in localLibrary) {
+      if (song.isRemoved) continue;
+      if (song.title.toLowerCase().contains(lowerTitle) &&
+          song.streamUrl != null &&
+          song.streamUrl!.isNotEmpty) {
+        addResult(
+          JioSaavnTrack(
+            id: song.apiId ?? song.songKey,
+            title: song.title,
+            artist: song.artist,
+            imageUrl: song.imageUrl,
+            language: song.genre,
+            downloadUrls: [(bitrate: 320, url: song.streamUrl!)],
+          ),
+          '$sourceLabel • In Library',
+        );
+      }
+    }
+
+    final direct = await JioSaavnService.instance.searchSongs(query, limit: 8);
+    for (final track in direct) {
+      addResult(track, sourceLabel);
+    }
+    if (results.isEmpty && title.trim().isNotEmpty) {
+      final byTitle =
+          await JioSaavnService.instance.searchSongs(title.trim(), limit: 5);
+      for (final track in byTitle) {
+        addResult(track, sourceLabel);
+      }
+    }
     return results;
   }
 

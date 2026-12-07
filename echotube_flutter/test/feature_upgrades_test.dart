@@ -1,0 +1,225 @@
+import 'dart:convert';
+
+import 'package:echotube_flutter/data/database_helper.dart';
+import 'package:echotube_flutter/models/song.dart';
+import 'package:echotube_flutter/services/audio_dsp_service.dart';
+import 'package:echotube_flutter/services/audio_recognition_service.dart';
+import 'package:echotube_flutter/services/jiosaavn_service.dart';
+import 'package:echotube_flutter/services/lyric_search_service.dart';
+import 'package:echotube_flutter/services/taste_engine.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+void main() {
+  sqfliteFfiInit();
+
+  group('AudioDspService & 320kbps priority', () {
+    test('Vocal Boost / Studio boosts 1kHz-4kHz and flattens when off', () {
+      expect(
+        AudioDspService.gainForCenterFrequency(EqPreset.vocalStudio, 2500),
+        greaterThanOrEqualTo(3.0),
+      );
+      expect(
+        AudioDspService.gainForCenterFrequency(EqPreset.vocalStudio, 230),
+        lessThan(0),
+      );
+      expect(
+        AudioDspService.gainForCenterFrequency(EqPreset.flat, 2500),
+        0.0,
+      );
+      expect(EqPreset.vocalStudio.loudnessBoostDb, greaterThan(0));
+    });
+
+    test('JioSaavnTrack exposes maxBitrate and detects lower bitrate URLs', () {
+      const track = JioSaavnTrack(
+        id: 'abc',
+        title: 'Test Song',
+        artist: 'Artist',
+        imageUrl: null,
+        language: 'English',
+        downloadUrls: [
+          (bitrate: 96, url: 'https://aac.saavncdn.com/x/song_96.mp4'),
+          (bitrate: 320, url: 'https://aac.saavncdn.com/x/song_320.mp4'),
+          (bitrate: 160, url: 'https://aac.saavncdn.com/x/song_160.mp4'),
+        ],
+      );
+
+      expect(track.maxBitrate, 320);
+      expect(track.has320Kbps, isTrue);
+      expect(
+        track.bestUrlForQuality(AudioQuality.high),
+        'https://aac.saavncdn.com/x/song_320.mp4',
+      );
+      expect(
+        JioSaavnService.isLowerBitrateStreamUrl(
+          'https://aac.saavncdn.com/x/song_160.mp4',
+        ),
+        isTrue,
+      );
+      expect(
+        JioSaavnService.isLowerBitrateStreamUrl(
+          'https://aac.saavncdn.com/x/song_320.mp4',
+        ),
+        isFalse,
+      );
+      expect(
+        JioSaavnService.isLowerBitrateStreamUrl(
+          'https://www.googleapis.com/drive/v3/files/123?alt=media&key=abc',
+        ),
+        isFalse,
+      );
+    });
+  });
+
+  group('SQLite context tracker & hybrid TasteEngine', () {
+    late Database db;
+    late DatabaseHelper helper;
+
+    setUp(() async {
+      db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
+      await DatabaseHelper.createSchema(db);
+      helper = DatabaseHelper.forTesting(db);
+    });
+
+    tearDown(() async {
+      await db.close();
+    });
+
+    test('records play_events and ranks repeats above <30s skips', () async {
+      const repeatSong = Song(
+        songKey: 'late night::chill artist',
+        title: 'Late Night Rain',
+        artist: 'Chill Artist',
+        mood: 'Chill / Lofi',
+        genre: 'Lofi',
+        category: 'Lonely',
+        createdAt: 1,
+      );
+      const skippedSong = Song(
+        songKey: 'loud hype::hype artist',
+        title: 'Loud Hype Track',
+        artist: 'Hype Artist',
+        mood: 'Party',
+        genre: 'EDM',
+        category: 'Enjoyment',
+        createdAt: 2,
+      );
+
+      final nightNow = DateTime(2026, 12, 7, 23, 0);
+      final nowMs = nightNow.millisecondsSinceEpoch;
+
+      await helper.recordContextEvent(
+        ListeningContextEvent(
+          songKey: repeatSong.songKey,
+          dayPhase: DayPhase.night.name,
+          hourOfDay: 23,
+          listenedMs: 140000,
+          wasEarlySkip: false,
+          wasRepeat: true,
+          playedAt: nowMs - 1000,
+        ),
+      );
+      await helper.recordContextEvent(
+        ListeningContextEvent(
+          songKey: skippedSong.songKey,
+          dayPhase: DayPhase.night.name,
+          hourOfDay: 23,
+          listenedMs: 12000, // < 30s early skip
+          wasEarlySkip: true,
+          wasRepeat: false,
+          playedAt: nowMs - 500,
+        ),
+      );
+
+      final events = await helper.getRecentContextEvents();
+      expect(events.length, 2);
+      expect(events.first.songKey, skippedSong.songKey);
+      expect(events.first.wasEarlySkip, isTrue);
+
+      final recs = TasteEngine.instance.recommendFromLibrary(
+        [repeatSong, skippedSong],
+        contextEvents: events,
+        now: nightNow,
+        limit: 5,
+      );
+
+      expect(recs, isNotEmpty);
+      expect(recs.first.song.songKey, repeatSong.songKey);
+      expect(
+        recs.where((r) => r.song.songKey == skippedSong.songKey),
+        isEmpty,
+      );
+    });
+  });
+
+  group('Lyric & Audio recognition parsers', () {
+    test('LyricSearchService ranks matching lyric line highest', () {
+      final body = jsonEncode([
+        {
+          'trackName': 'Unrelated Song',
+          'artistName': 'Other Artist',
+          'plainLyrics': 'Just some random words here',
+        },
+        {
+          'trackName': 'As It Was',
+          'artistName': 'Harry Styles',
+          'plainLyrics': 'Holdin me back\nGravity is holdin me back',
+        },
+      ]);
+
+      final hits = LyricSearchService.parseLrcLibResponse(
+        body,
+        query: 'gravity is holdin me back',
+      );
+      expect(hits.length, 2);
+      expect(hits.first.title, 'As It Was');
+      expect(hits.first.artist, 'Harry Styles');
+      expect(hits.first.source, 'LRCLIB');
+    });
+
+    test('AudioRecognitionService parses AudD & ACRCloud payloads and signs HMAC', () {
+      final auddBody = jsonEncode({
+        'status': 'success',
+        'result': {
+          'artist': 'Eminem',
+          'title': 'Without Me',
+          'album': 'The Eminem Show',
+        },
+      });
+      final audd = AudioRecognitionService.parseAudDResponse(auddBody);
+      expect(audd?.title, 'Without Me');
+      expect(audd?.artist, 'Eminem');
+      expect(audd?.provider, 'AudD');
+
+      final acrBody = jsonEncode({
+        'status': {'code': 0, 'msg': 'Success'},
+        'metadata': {
+          'music': [
+            {
+              'title': 'Where Have You Been',
+              'artists': [
+                {'name': 'Rihanna'},
+              ],
+              'album': {'name': 'Talk That Talk'},
+            },
+          ],
+        },
+      });
+      final acr = AudioRecognitionService.parseAcrCloudResponse(acrBody);
+      expect(acr?.title, 'Where Have You Been');
+      expect(acr?.artist, 'Rihanna');
+      expect(acr?.provider, 'ACRCloud');
+
+      final sig = AudioRecognitionService.signAcrCloudRequest(
+        httpMethod: 'POST',
+        uri: '/v1/identify',
+        accessKey: 'key123',
+        accessSecret: 'secret456',
+        dataType: 'audio',
+        signatureVersion: '1',
+        timestamp: '1700000000',
+      );
+      expect(sig, isNotEmpty);
+    });
+  });
+}

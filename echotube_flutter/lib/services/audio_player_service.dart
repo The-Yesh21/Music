@@ -9,7 +9,10 @@ import 'package:just_audio/just_audio.dart';
 
 import '../data/database_helper.dart';
 import '../models/song.dart';
+import 'audio_dsp_service.dart';
+import 'google_drive_audio_service.dart';
 import 'jiosaavn_service.dart';
+import 'taste_engine.dart';
 
 class EchoTubeAudioHandler extends BaseAudioHandler
     with SeekHandler, QueueHandler {
@@ -17,7 +20,8 @@ class EchoTubeAudioHandler extends BaseAudioHandler
 
   final DatabaseHelper db;
   final JioSaavnService jiosaavn;
-  final AudioPlayer _player = AudioPlayer(androidApplyAudioAttributes: true);
+  final AudioDspService dsp;
+  late final AudioPlayer _player;
   final Random _random = Random();
 
   final ValueNotifier<Song?> currentSongNotifier = ValueNotifier<Song?>(null);
@@ -48,7 +52,16 @@ class EchoTubeAudioHandler extends BaseAudioHandler
   late final StreamSubscription<PlayerState> _playerStateSub;
   late final StreamSubscription<Duration?> _durationSub;
 
-  EchoTubeAudioHandler(this.db, this.jiosaavn) {
+  EchoTubeAudioHandler(
+    this.db,
+    this.jiosaavn, {
+    AudioDspService? dspService,
+  }) : dsp = dspService ?? AudioDspService.instance {
+    _player = AudioPlayer(
+      androidApplyAudioAttributes: true,
+      audioPipeline: dsp.createPipeline(),
+    );
+    unawaited(dsp.initPreferences());
     _initAudioSession();
     _playbackEventSub = _player.playbackEventStream.listen(
       (_) => _broadcastPlaybackState(),
@@ -144,11 +157,15 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     final current = currentSongNotifier.value;
     if (current == null) return;
 
-    // Downloaded files are already stored locally.
+    // Downloaded files and Google Drive full mixes do not swap bitrates via JioSaavn.
     final localPath = current.localAudioPath;
     if (localPath != null &&
         localPath.isNotEmpty &&
         File(localPath).existsSync()) {
+      return;
+    }
+    if ((current.streamUrl ?? '').contains('googleapis.com/drive/v3/files/') ||
+        current.songKey.startsWith('gdrive::')) {
       return;
     }
 
@@ -297,16 +314,37 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     final listenedMs = _listeningTime.elapsedMilliseconds;
     if (listenedMs < 500 && !completed) return;
 
-    final isEarlySkip = !completed && listenedMs >= 500 && listenedMs < 10000;
+    // Skips under 30s apply negative recommendation weight.
+    final isEarlySkip = !completed && listenedMs >= 500 && listenedMs < 30000;
     final isFullPlay = completed || listenedMs >= 30000;
+    final now = DateTime.now();
+    final nowMs = now.millisecondsSinceEpoch;
+    final wasRepeat = (current.playCount >= 1 &&
+            current.lastPlayedAt != null &&
+            (nowMs - current.lastPlayedAt!) <= 86400000) ||
+        current.playCount >= 2;
+    final phase = TasteEngine.instance.currentDayPhase(now: now);
 
     unawaited(
-      db.recordListenOutcome(
-        current.songKey,
-        listenedMs: listenedMs,
-        isEarlySkip: isEarlySkip,
-        isFullPlay: isFullPlay,
-      ).then<void>((_) {
+      Future.wait<void>([
+        db.recordListenOutcome(
+          current.songKey,
+          listenedMs: listenedMs,
+          isEarlySkip: isEarlySkip,
+          isFullPlay: isFullPlay,
+        ),
+        db.recordContextEvent(
+          ListeningContextEvent(
+            songKey: current.songKey,
+            dayPhase: phase.name,
+            hourOfDay: now.hour,
+            listenedMs: listenedMs,
+            wasEarlySkip: isEarlySkip,
+            wasRepeat: wasRepeat,
+            playedAt: nowMs,
+          ),
+        ),
+      ]).then<void>((_) {
         historyRevision.value++;
       }),
     );
@@ -345,26 +383,56 @@ class EchoTubeAudioHandler extends BaseAudioHandler
         await _player.setAudioSource(AudioSource.file(localPath));
       } else {
         var streamUrl = song.streamUrl;
-        if (streamUrl == null ||
-            streamUrl.isEmpty ||
-            qualityNotifier.value != AudioQuality.high) {
+        final isPeacefulOrDrive = song.songKey.startsWith('essential_classics::') ||
+            song.songKey.startsWith('gdrive::');
+        final hasDriveStream = (streamUrl ?? '')
+            .contains('googleapis.com/drive/v3/files/');
+        final needs320Upgrade = !hasDriveStream &&
+            !isPeacefulOrDrive &&
+            qualityNotifier.value == AudioQuality.high &&
+            JioSaavnService.isLowerBitrateStreamUrl(streamUrl);
+
+        if (!hasDriveStream &&
+            (streamUrl == null ||
+                streamUrl.isEmpty ||
+                needs320Upgrade ||
+                (!isPeacefulOrDrive &&
+                    qualityNotifier.value != AudioQuality.high))) {
           isResolvingNotifier.value = true;
-          final track = await jiosaavn.resolveTrackForSong(song);
-          if (generation != _loadGeneration) return;
-          final resolvedUrl = track?.bestUrlForQuality(qualityNotifier.value);
-          if (resolvedUrl != null && resolvedUrl.isNotEmpty) {
-            streamUrl = resolvedUrl;
-            final resolvedImage =
-                (song.imageUrl == null || song.imageUrl!.isEmpty)
-                    ? track?.imageUrl
-                    : song.imageUrl;
-            song = song.copyWith(
-              streamUrl: streamUrl,
-              imageUrl: resolvedImage,
-            );
-            _updateSongInQueue(song);
-            await db.updateStreamAndImage(song.songKey,
-                streamUrl: song.streamUrl, imageUrl: song.imageUrl);
+          if (isPeacefulOrDrive) {
+            final driveUrl =
+                await GoogleDriveAudioService.instance.resolveStreamUrlForSong(song);
+            if (generation != _loadGeneration) return;
+            if (driveUrl != null && driveUrl.isNotEmpty) {
+              streamUrl = driveUrl;
+              song = song.copyWith(streamUrl: streamUrl);
+              _updateSongInQueue(song);
+              await db.updateStreamAndImage(
+                song.songKey,
+                streamUrl: song.streamUrl,
+                imageUrl: song.imageUrl,
+              );
+            }
+          }
+
+          if (streamUrl == null || streamUrl.isEmpty) {
+            final track = await jiosaavn.resolveTrackForSong(song);
+            if (generation != _loadGeneration) return;
+            final resolvedUrl = track?.bestUrlForQuality(qualityNotifier.value);
+            if (resolvedUrl != null && resolvedUrl.isNotEmpty) {
+              streamUrl = resolvedUrl;
+              final resolvedImage =
+                  (song.imageUrl == null || song.imageUrl!.isEmpty)
+                      ? track?.imageUrl
+                      : song.imageUrl;
+              song = song.copyWith(
+                streamUrl: streamUrl,
+                imageUrl: resolvedImage,
+              );
+              _updateSongInQueue(song);
+              await db.updateStreamAndImage(song.songKey,
+                  streamUrl: song.streamUrl, imageUrl: song.imageUrl);
+            }
           }
           isResolvingNotifier.value = false;
         }
@@ -374,9 +442,20 @@ class EchoTubeAudioHandler extends BaseAudioHandler
         }
 
         if (generation != _loadGeneration) return;
+        final sourceTimeout =
+            streamUrl.contains('googleapis.com/drive/v3/files/')
+                ? const Duration(seconds: 30)
+                : const Duration(seconds: 15);
         await _player
             .setAudioSource(AudioSource.uri(Uri.parse(streamUrl)))
-            .timeout(const Duration(seconds: 15));
+            .timeout(sourceTimeout);
+        await dsp.syncAfterPlaybackStart();
+      }
+
+      if (localPath != null &&
+          localPath.isNotEmpty &&
+          File(localPath).existsSync()) {
+        await dsp.syncAfterPlaybackStart();
       }
 
       if (generation != _loadGeneration) return;
@@ -421,8 +500,23 @@ class EchoTubeAudioHandler extends BaseAudioHandler
       if (_preResolvingKeys.contains(candidate.songKey)) continue;
 
       _preResolvingKeys.add(candidate.songKey);
+      final isPeacefulOrDrive =
+          candidate.songKey.startsWith('essential_classics::') ||
+              candidate.songKey.startsWith('gdrive::');
       unawaited(
-        jiosaavn.resolveTrackForSong(candidate).then((track) async {
+        Future<void>(() async {
+          if (isPeacefulOrDrive) {
+            final driveUrl = await GoogleDriveAudioService.instance
+                .resolveStreamUrlForSong(candidate);
+            if (driveUrl != null && driveUrl.isNotEmpty) {
+              final updated = candidate.copyWith(streamUrl: driveUrl);
+              _updateSongInQueue(updated);
+              await db.updateStreamAndImage(updated.songKey,
+                  streamUrl: updated.streamUrl, imageUrl: updated.imageUrl);
+              return;
+            }
+          }
+          final track = await jiosaavn.resolveTrackForSong(candidate);
           if (track == null) return;
           final url = track.bestUrlForQuality(qualityNotifier.value);
           final image = (candidate.imageUrl == null ||

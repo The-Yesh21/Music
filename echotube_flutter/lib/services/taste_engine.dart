@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../data/database_helper.dart';
 import '../models/song.dart';
 import 'jiosaavn_service.dart';
 import 'youtube_playlist_service.dart';
@@ -150,12 +151,121 @@ class SongInsight {
   final EmotionCluster emotion;
 }
 
+class ContextTasteSummary {
+  const ContextTasteSummary({
+    required this.songContextScores,
+    required this.phaseSongScores,
+    required this.phaseArtistScores,
+    required this.phaseEmotionScores,
+    required this.phaseTopArtists,
+  });
+
+  static const empty = ContextTasteSummary(
+    songContextScores: <String, double>{},
+    phaseSongScores: <DayPhase, Map<String, double>>{},
+    phaseArtistScores: <DayPhase, Map<String, double>>{},
+    phaseEmotionScores: <DayPhase, Map<EmotionCluster, double>>{},
+    phaseTopArtists: <DayPhase, List<String>>{},
+  );
+
+  final Map<String, double> songContextScores;
+  final Map<DayPhase, Map<String, double>> phaseSongScores;
+  final Map<DayPhase, Map<String, double>> phaseArtistScores;
+  final Map<DayPhase, Map<EmotionCluster, double>> phaseEmotionScores;
+  final Map<DayPhase, List<String>> phaseTopArtists;
+}
+
 /// On-device recommendation engine that builds a weighted taste profile
-/// from the user's library, likes, play history, and currently playing track.
+/// from the user's library, likes, play history, and SQLite context events.
 class TasteEngine {
   TasteEngine._();
 
   static final TasteEngine instance = TasteEngine._();
+
+  ContextTasteSummary buildContextSummary(
+    List<Song> library,
+    List<ListeningContextEvent> events, {
+    DateTime? now,
+  }) {
+    if (events.isEmpty) return ContextTasteSummary.empty;
+
+    final songByKey = <String, Song>{
+      for (final s in library) s.songKey: s,
+    };
+    final nowMs = (now ?? DateTime.now()).millisecondsSinceEpoch;
+    const weekMs = 7 * 86400000;
+
+    final songContextScores = <String, double>{};
+    final phaseSongScores = <DayPhase, Map<String, double>>{};
+    final phaseArtistScores = <DayPhase, Map<String, double>>{};
+    final phaseEmotionScores = <DayPhase, Map<EmotionCluster, double>>{};
+    final artistDisplay = <String, String>{};
+
+    for (final ev in events) {
+      final phase = DayPhase.values.firstWhere(
+        (p) => p.name == ev.dayPhase,
+        orElse: () => dayPhaseForHour(ev.hourOfDay),
+      );
+      final song = songByKey[ev.songKey];
+      final recencyDecay =
+          (nowMs - ev.playedAt) <= weekMs ? 1.0 : 0.65;
+
+      var delta = 0.0;
+      if (ev.wasEarlySkip) {
+        // Skipped < 30s applies a clear negative signal in that context.
+        delta -= 4.5 * recencyDecay;
+      } else {
+        final durationBoost = (ev.listenedMs / 60000.0).clamp(0.25, 3.5);
+        delta += durationBoost * 1.4 * recencyDecay;
+        if (ev.wasRepeat) {
+          delta += 3.0 * recencyDecay;
+        }
+      }
+
+      songContextScores[ev.songKey] =
+          (songContextScores[ev.songKey] ?? 0) + delta;
+
+      final pSongs = phaseSongScores.putIfAbsent(phase, () => <String, double>{});
+      pSongs[ev.songKey] = (pSongs[ev.songKey] ?? 0) + delta;
+
+      if (song != null) {
+        final pEmotions = phaseEmotionScores.putIfAbsent(
+          phase,
+          () => <EmotionCluster, double>{},
+        );
+        final emotion = classifyEmotion(song);
+        pEmotions[emotion] = (pEmotions[emotion] ?? 0) + delta;
+
+        final pArtists =
+            phaseArtistScores.putIfAbsent(phase, () => <String, double>{});
+        for (final raw in song.artist.split(',')) {
+          final trimmed = raw.trim();
+          final lower = trimmed.toLowerCase();
+          if (lower.isEmpty || lower == 'unknown artist') continue;
+          artistDisplay.putIfAbsent(lower, () => trimmed);
+          pArtists[lower] = (pArtists[lower] ?? 0) + delta;
+        }
+      }
+    }
+
+    final phaseTopArtists = <DayPhase, List<String>>{};
+    for (final entry in phaseArtistScores.entries) {
+      final ranked = entry.value.entries.where((e) => e.value > 0).toList()
+        ..sort((a, b) => b.value.compareTo(a.value));
+      phaseTopArtists[entry.key] = ranked
+          .take(4)
+          .map((e) => artistDisplay[e.key] ?? e.key)
+          .toList();
+    }
+
+    return ContextTasteSummary(
+      songContextScores: songContextScores,
+      phaseSongScores: phaseSongScores,
+      phaseArtistScores: phaseArtistScores,
+      phaseEmotionScores: phaseEmotionScores,
+      phaseTopArtists: phaseTopArtists,
+    );
+  }
 
   TasteProfile buildProfile(
     List<Song> library, {
@@ -257,15 +367,29 @@ class TasteEngine {
     );
   }
 
-  /// Ranks songs from the existing library based on [profile] and [currentSong].
+  /// Hybrid ranking combining long-term [profile], [currentSong], real-time
+  /// [DayPhase], and SQLite [contextEvents] (duration, repeats, and <30s skips).
   List<RecommendedSong> recommendFromLibrary(
     List<Song> library, {
     Song? currentSong,
     TasteProfile? tasteProfile,
+    List<ListeningContextEvent> contextEvents = const [],
+    DateTime? now,
     int limit = 15,
   }) {
     final profile =
         tasteProfile ?? buildProfile(library, currentSong: currentSong);
+    final phase = currentDayPhase(now: now);
+    final contextSummary = buildContextSummary(
+      library,
+      contextEvents,
+      now: now,
+    );
+    final phaseSongMap = contextSummary.phaseSongScores[phase] ?? const {};
+    final phaseArtistMap = contextSummary.phaseArtistScores[phase] ?? const {};
+    final phaseEmotionMap =
+        contextSummary.phaseEmotionScores[phase] ?? const {};
+
     final currentArtists = currentSong != null
         ? currentSong.artist
             .split(',')
@@ -307,6 +431,7 @@ class TasteEngine {
         }
         final artistAffinity = profile.artistScores[lower] ?? 0;
         score += artistAffinity * 1.4;
+        score += (phaseArtistMap[lower] ?? 0) * 0.7;
         if (artistAffinity > 0) reason ??= 'More from $a';
       }
 
@@ -338,6 +463,17 @@ class TasteEngine {
         final affinity = profile.moodScores[lower] ?? 0;
         score += affinity * 0.15;
         if (affinity > 0) reason ??= 'Matches your $m picks';
+      }
+
+      // Context-aware hybrid weighting (time-of-day emotion + SQLite history).
+      final emotion = classifyEmotion(song);
+      score += _phaseEmotionAffinity(phase, emotion) * 0.55;
+      score += (phaseEmotionMap[emotion] ?? 0) * 0.35;
+      score += (contextSummary.songContextScores[song.songKey] ?? 0) * 0.45;
+      final phaseSongDelta = phaseSongMap[song.songKey] ?? 0;
+      score += phaseSongDelta * 0.85;
+      if (phaseSongDelta >= 3.0) {
+        reason ??= 'On repeat this ${phase.name}';
       }
 
       // Surface fresh/unplayed gems in the user's taste instead of only overplayed tracks.
@@ -378,39 +514,97 @@ class TasteEngine {
     return scored.take(limit).toList();
   }
 
-  /// Queries JioSaavn using the user's taste profile & current track to discover
-  /// new songs that are NOT already in [allExistingSongs].
+  /// Queries JioSaavn using hybrid taste + real-time context ([DayPhase] &
+  /// [contextEvents]) to discover new songs NOT already in [allExistingSongs].
   Future<List<DiscoveredRecommendation>> discoverNewSongs({
     required List<Song> allExistingSongs,
     Song? currentSong,
+    List<ListeningContextEvent> contextEvents = const [],
+    DateTime? now,
     JioSaavnService? jiosaavn,
     int limit = 15,
   }) async {
     final service = jiosaavn ?? JioSaavnService.instance;
     final visibleLibrary = allExistingSongs.where((s) => !s.isRemoved).toList();
     final profile = buildProfile(visibleLibrary, currentSong: currentSong);
-    final phase = currentDayPhase();
+    final phase = currentDayPhase(now: now);
+    final contextSummary = buildContextSummary(
+      visibleLibrary,
+      contextEvents,
+      now: now,
+    );
 
     final queries = <({String query, String reason, String category})>[];
-    if (phase == DayPhase.morning) {
-      queries.addAll(const [
-        (
-          query: 'Without Me Eminem',
-          reason: 'Morning Cortisol & Dopamine boost',
-          category: 'Enjoyment',
-        ),
-        (
-          query: 'Where Have You Been Rihanna',
-          reason: 'High-energy morning ignition',
-          category: 'Enjoyment',
-        ),
-        (
-          query: 'As It Was Harry Styles',
-          reason: 'Upbeat morning momentum',
-          category: 'Happy',
-        ),
-      ]);
+    final contextArtists =
+        contextSummary.phaseTopArtists[phase] ?? const <String>[];
+    for (final artist in contextArtists.take(2)) {
+      queries.add((
+        query: '$artist ${_phaseMoodSeed(phase)}',
+        reason: 'Picked for your ${phase.name} vibe • $artist',
+        category: _phaseDefaultCategory(phase, fallback: profile.dominantCategory),
+      ));
     }
+
+    switch (phase) {
+      case DayPhase.morning:
+        queries.addAll(const [
+          (
+            query: 'Without Me Eminem',
+            reason: 'Morning Cortisol & Dopamine boost',
+            category: 'Enjoyment',
+          ),
+          (
+            query: 'Where Have You Been Rihanna',
+            reason: 'High-energy morning ignition',
+            category: 'Enjoyment',
+          ),
+          (
+            query: 'As It Was Harry Styles',
+            reason: 'Upbeat morning momentum',
+            category: 'Happy',
+          ),
+        ]);
+      case DayPhase.afternoon:
+        queries.addAll(const [
+          (
+            query: 'upbeat focus pop workout hits',
+            reason: 'Afternoon focus & momentum',
+            category: 'Enjoyment',
+          ),
+          (
+            query: 'feel good rhythmic pop',
+            reason: 'Midday groove & energy',
+            category: 'Happy',
+          ),
+        ]);
+      case DayPhase.evening:
+        queries.addAll(const [
+          (
+            query: 'soulful acoustic evening unwind',
+            reason: 'Evening cortisol reset',
+            category: 'Happy',
+          ),
+          (
+            query: 'warm nostalgic acoustic hits',
+            reason: 'Golden hour nostalgia',
+            category: 'Lonely',
+          ),
+        ]);
+      case DayPhase.night:
+        queries.addAll(const [
+          (
+            query: 'lofi chill late night beats',
+            reason: 'Late-night parasympathetic calm',
+            category: 'Lonely',
+          ),
+          (
+            query: 'smooth midnight r&b chill',
+            reason: 'Calm & low-arousal night unwind',
+            category: 'Lonely',
+          ),
+        ]);
+    }
+
     if (currentSong != null) {
       final firstArtist = currentSong.artist.split(',').first.trim();
       if (firstArtist.isNotEmpty) {
@@ -433,8 +627,8 @@ class TasteEngine {
     }
     if (profile.topGenres.isNotEmpty) {
       queries.add((
-        query: '${profile.topGenres.first} ${profile.dominantCategory}',
-        reason: '${profile.topGenres.first} picks for you',
+        query: '${profile.topGenres.first} ${_phaseMoodSeed(phase)}',
+        reason: '${profile.topGenres.first} • ${phase.name} picks',
         category: profile.dominantCategory,
       ));
     }
@@ -442,7 +636,7 @@ class TasteEngine {
     final discovered = <DiscoveredRecommendation>[];
     final seenKeys = <String>{};
 
-    for (final q in queries.take(4)) {
+    for (final q in queries.take(5)) {
       if (discovered.length >= limit) break;
       try {
         final results = await service.searchSongs(q.query, limit: 10);
@@ -474,6 +668,34 @@ class TasteEngine {
     }
 
     return discovered;
+  }
+
+  static String _phaseMoodSeed(DayPhase phase) {
+    switch (phase) {
+      case DayPhase.morning:
+        return 'upbeat hits';
+      case DayPhase.afternoon:
+        return 'pop groove';
+      case DayPhase.evening:
+        return 'acoustic';
+      case DayPhase.night:
+        return 'lofi chill';
+    }
+  }
+
+  static String _phaseDefaultCategory(
+    DayPhase phase, {
+    required String fallback,
+  }) {
+    switch (phase) {
+      case DayPhase.morning:
+      case DayPhase.afternoon:
+        return 'Enjoyment';
+      case DayPhase.evening:
+        return fallback;
+      case DayPhase.night:
+        return 'Lonely';
+    }
   }
 
   static Iterable<String> _splitTokens(String raw) {
@@ -723,25 +945,67 @@ class TasteEngine {
       song.earlySkipCount >= 2 ||
       (song.earlySkipCount > song.fullPlayCount && !song.isLiked);
 
-  /// Returns the current biological/circadian phase for music selection.
-  DayPhase currentDayPhase({DateTime? now}) {
-    final hour = (now ?? DateTime.now()).hour;
+  static DayPhase dayPhaseForHour(int hour) {
     if (hour >= 6 && hour < 12) return DayPhase.morning;
     if (hour >= 12 && hour < 17) return DayPhase.afternoon;
     if (hour >= 17 && hour < 21) return DayPhase.evening;
     return DayPhase.night;
   }
 
+  /// Returns the current biological/circadian phase for music selection.
+  DayPhase currentDayPhase({DateTime? now}) =>
+      dayPhaseForHour((now ?? DateTime.now()).hour);
+
+  static double _phaseEmotionAffinity(DayPhase phase, EmotionCluster emotion) {
+    switch (phase) {
+      case DayPhase.morning:
+        if (emotion == EmotionCluster.euphoria) return 10.0;
+        if (emotion == EmotionCluster.sunshine) return 8.0;
+        if (emotion == EmotionCluster.warmth) return 2.0;
+        return -3.0;
+      case DayPhase.afternoon:
+        if (emotion == EmotionCluster.sunshine ||
+            emotion == EmotionCluster.euphoria) {
+          return 8.0;
+        }
+        if (emotion == EmotionCluster.chill) return 5.0;
+        if (emotion == EmotionCluster.warmth) return 4.0;
+        return 0.0;
+      case DayPhase.evening:
+        if (emotion == EmotionCluster.warmth) return 9.0;
+        if (emotion == EmotionCluster.chill) return 7.0;
+        if (emotion == EmotionCluster.heartbreak) return 5.0;
+        if (emotion == EmotionCluster.sunshine) return 4.0;
+        return 0.0;
+      case DayPhase.night:
+        if (emotion == EmotionCluster.chill) return 10.0;
+        if (emotion == EmotionCluster.heartbreak ||
+            emotion == EmotionCluster.warmth) {
+          return 7.0;
+        }
+        if (emotion == EmotionCluster.euphoria) return -4.0;
+        return 0.0;
+    }
+  }
+
   /// Ranks library songs specifically for [now]'s time-of-day neurochemical needs
-  /// (e.g., high-energy cortisol/dopamine tracks in the morning, calm at night).
+  /// combined with SQLite [contextEvents] (listening duration, <30s skips, repeats).
   List<RecommendedSong> recommendForTimeOfDay(
     List<Song> library, {
+    List<ListeningContextEvent> contextEvents = const [],
     DateTime? now,
     Song? currentSong,
     int limit = 15,
   }) {
     final phase = currentDayPhase(now: now);
     final profile = buildProfile(library, currentSong: currentSong);
+    final contextSummary = buildContextSummary(
+      library,
+      contextEvents,
+      now: now,
+    );
+    final phaseSongMap = contextSummary.phaseSongScores[phase] ?? const {};
+    final phaseArtistMap = contextSummary.phaseArtistScores[phase] ?? const {};
     final scored = <RecommendedSong>[];
 
     for (final song in library) {
@@ -749,56 +1013,18 @@ class TasteEngine {
       if (_isDislikedByEarlySkip(song)) continue;
 
       final emotion = classifyEmotion(song);
-      var score = 0.0;
-
-      switch (phase) {
-        case DayPhase.morning:
-          if (emotion == EmotionCluster.euphoria) {
-            score += 10.0;
-          } else if (emotion == EmotionCluster.sunshine) {
-            score += 8.0;
-          } else if (emotion == EmotionCluster.warmth) {
-            score += 2.0;
-          } else {
-            score -= 3.0;
-          }
-        case DayPhase.afternoon:
-          if (emotion == EmotionCluster.sunshine ||
-              emotion == EmotionCluster.euphoria) {
-            score += 8.0;
-          } else if (emotion == EmotionCluster.chill) {
-            score += 5.0;
-          } else if (emotion == EmotionCluster.warmth) {
-            score += 4.0;
-          }
-        case DayPhase.evening:
-          if (emotion == EmotionCluster.warmth) {
-            score += 9.0;
-          } else if (emotion == EmotionCluster.chill) {
-            score += 7.0;
-          } else if (emotion == EmotionCluster.heartbreak) {
-            score += 5.0;
-          } else if (emotion == EmotionCluster.sunshine) {
-            score += 4.0;
-          }
-        case DayPhase.night:
-          if (emotion == EmotionCluster.chill) {
-            score += 10.0;
-          } else if (emotion == EmotionCluster.heartbreak ||
-              emotion == EmotionCluster.warmth) {
-            score += 7.0;
-          } else if (emotion == EmotionCluster.euphoria) {
-            score -= 4.0;
-          }
-      }
+      var score = _phaseEmotionAffinity(phase, emotion);
 
       if (song.isLiked) score += 2.5;
       if (song.fullPlayCount > 0) score += song.fullPlayCount * 1.2;
       if (song.earlySkipCount == 1 && !song.isLiked) score -= 10.0;
+      score += (contextSummary.songContextScores[song.songKey] ?? 0) * 0.4;
+      score += (phaseSongMap[song.songKey] ?? 0) * 0.9;
       for (final raw in song.artist.split(',')) {
         final lower = raw.trim().toLowerCase();
         if (lower.isNotEmpty) {
           score += (profile.artistScores[lower] ?? 0) * 0.4;
+          score += (phaseArtistMap[lower] ?? 0) * 0.55;
         }
       }
 

@@ -5,6 +5,51 @@ import 'package:sqflite/sqflite.dart';
 
 import '../models/song.dart';
 
+class ListeningContextEvent {
+  const ListeningContextEvent({
+    this.id,
+    required this.songKey,
+    required this.dayPhase,
+    required this.hourOfDay,
+    required this.listenedMs,
+    required this.wasEarlySkip,
+    required this.wasRepeat,
+    required this.playedAt,
+  });
+
+  final int? id;
+  final String songKey;
+  final String dayPhase;
+  final int hourOfDay;
+  final int listenedMs;
+  final bool wasEarlySkip;
+  final bool wasRepeat;
+  final int playedAt;
+
+  factory ListeningContextEvent.fromDbMap(Map<String, dynamic> map) {
+    return ListeningContextEvent(
+      id: map['id'] as int?,
+      songKey: map['song_key'] as String,
+      dayPhase: (map['day_phase'] as String?) ?? 'afternoon',
+      hourOfDay: map['hour_of_day'] as int? ?? 12,
+      listenedMs: map['listened_ms'] as int? ?? 0,
+      wasEarlySkip: (map['was_early_skip'] as int? ?? 0) == 1,
+      wasRepeat: (map['was_repeat'] as int? ?? 0) == 1,
+      playedAt: map['played_at'] as int? ?? 0,
+    );
+  }
+
+  Map<String, Object?> toDbMap() => {
+        'song_key': songKey,
+        'day_phase': dayPhase,
+        'hour_of_day': hourOfDay,
+        'listened_ms': listenedMs,
+        'was_early_skip': wasEarlySkip ? 1 : 0,
+        'was_repeat': wasRepeat ? 1 : 0,
+        'played_at': playedAt,
+      };
+}
+
 class DatabaseHelper {
   DatabaseHelper._init();
 
@@ -13,8 +58,9 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._init();
 
   static const String _dbName = 'echotube.db';
-  static const int _dbVersion = 2;
+  static const int _dbVersion = 3;
   static const String songsTable = 'songs';
+  static const String playEventsTable = 'play_events';
 
   Database? _database;
 
@@ -48,7 +94,31 @@ class DatabaseHelper {
             }
           }
         }
+        if (oldVersion < 3) {
+          await _createContextEventsSchema(db);
+        }
       },
+    );
+  }
+
+  static Future<void> _createContextEventsSchema(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $playEventsTable (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        song_key TEXT NOT NULL,
+        day_phase TEXT NOT NULL,
+        hour_of_day INTEGER NOT NULL,
+        listened_ms INTEGER NOT NULL DEFAULT 0,
+        was_early_skip INTEGER NOT NULL DEFAULT 0,
+        was_repeat INTEGER NOT NULL DEFAULT 0,
+        played_at INTEGER NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_play_events_phase ON $playEventsTable (day_phase, played_at)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_play_events_song ON $playEventsTable (song_key, played_at)',
     );
   }
 
@@ -87,6 +157,7 @@ class DatabaseHelper {
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_songs_last_played_at ON $songsTable (last_played_at)',
     );
+    await _createContextEventsSchema(db);
   }
 
   Future<void> seedFromAssetJson(String jsonString) async {
@@ -291,6 +362,24 @@ class DatabaseHelper {
       ''',
       [safeMs, isEarlySkip ? 1 : 0, isFullPlay ? 1 : 0, songKey],
     );
+  }
+
+  Future<void> recordContextEvent(ListeningContextEvent event) async {
+    final db = await database;
+    await db.insert(playEventsTable, event.toDbMap());
+  }
+
+  Future<List<ListeningContextEvent>> getRecentContextEvents({
+    int limit = 400,
+  }) async {
+    if (limit <= 0) return const [];
+    final db = await database;
+    final rows = await db.query(
+      playEventsTable,
+      orderBy: 'played_at DESC',
+      limit: limit,
+    );
+    return rows.map(ListeningContextEvent.fromDbMap).toList();
   }
 
   Future<List<Song>> getPendingSyncSongs() async {

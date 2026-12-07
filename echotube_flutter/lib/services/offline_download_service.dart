@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../data/database_helper.dart';
 import '../models/song.dart';
+import 'google_drive_audio_service.dart';
 import 'jiosaavn_service.dart';
 
 class OfflineDownloadService {
@@ -21,20 +22,33 @@ class OfflineDownloadService {
   }) async {
     String? streamUrl = song.streamUrl;
     if (streamUrl == null || streamUrl.isEmpty) {
-      final track = await JioSaavnService.instance.resolveTrackForSong(song);
-      streamUrl = track?.bestUrlForQuality(quality);
-      if (streamUrl == null || streamUrl.isEmpty) {
-        return null;
+      if (song.songKey.startsWith('essential_classics::') ||
+          song.songKey.startsWith('gdrive::')) {
+        streamUrl =
+            await GoogleDriveAudioService.instance.resolveStreamUrlForSong(song);
       }
+      if (streamUrl == null || streamUrl.isEmpty) {
+        final track = await JioSaavnService.instance.resolveTrackForSong(song);
+        streamUrl = track?.bestUrlForQuality(quality);
+        if (streamUrl == null || streamUrl.isEmpty) {
+          return null;
+        }
 
-      final resolvedImage = (song.imageUrl == null || song.imageUrl!.isEmpty)
-          ? track?.imageUrl
-          : song.imageUrl;
-      await db.updateStreamAndImage(
-        song.songKey,
-        streamUrl: streamUrl,
-        imageUrl: resolvedImage,
-      );
+        final resolvedImage = (song.imageUrl == null || song.imageUrl!.isEmpty)
+            ? track?.imageUrl
+            : song.imageUrl;
+        await db.updateStreamAndImage(
+          song.songKey,
+          streamUrl: streamUrl,
+          imageUrl: resolvedImage,
+        );
+      } else {
+        await db.updateStreamAndImage(
+          song.songKey,
+          streamUrl: streamUrl,
+          imageUrl: song.imageUrl,
+        );
+      }
     }
 
     final docsDir = await getApplicationDocumentsDirectory();

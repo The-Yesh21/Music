@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:record/record.dart';
 
 import '../models/song.dart';
+import '../services/audio_recognition_service.dart';
 import '../services/jiosaavn_service.dart';
 import '../services/smart_search_service.dart';
 import '../state/app_controller.dart';
@@ -73,6 +75,69 @@ class _SearchScreenState extends State<SearchScreen> {
       if (!mounted) return;
       setState(() {
         _error = 'Could not fetch search results. Check your connection.';
+        _isSearching = false;
+      });
+    }
+  }
+
+  Future<void> _openAudioSearch() async {
+    final recognition = AudioRecognitionService.instance;
+    final permState = await recognition.ensureMicPermission();
+    if (!mounted) return;
+
+    if (permState == MicPermissionState.denied) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Microphone permission is needed for Audio Search. Grant it in Settings if previously denied.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    if (widget.controller.audioHandler.isPlaying) {
+      await widget.controller.audioHandler.pause();
+    }
+    if (!mounted) return;
+
+    final match = await showModalBottomSheet<AudioMatchResult>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: SpotifyColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => const _AudioSearchModal(),
+    );
+    if (match == null || !mounted) return;
+
+    final resolvedQuery = '${match.title} ${match.artist}'.trim();
+    _textController.text = resolvedQuery;
+    setState(() {
+      _isSearching = true;
+      _error = null;
+    });
+
+    try {
+      final hits = await SmartSearchService.instance.searchByIdentifiedTrack(
+        title: match.title,
+        artist: match.artist,
+        localLibrary: widget.controller.songs,
+        sourceLabel: 'Matched via ${match.provider}',
+      );
+      if (!mounted) return;
+      setState(() {
+        _results = hits;
+        _isSearching = false;
+      });
+      if (hits.isNotEmpty) {
+        await widget.controller.audioHandler.playSong(hits.first.track.toSong('Happy'));
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Found "${match.title}", but JioSaavn search failed.';
         _isSearching = false;
       });
     }
@@ -217,15 +282,28 @@ class _SearchScreenState extends State<SearchScreen> {
                   fontWeight: FontWeight.w500,
                 ),
                 prefixIcon: const Icon(Icons.search_rounded, color: Colors.black),
-                suffixIcon: hasQuery
-                    ? IconButton(
+                suffixIcon: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (hasQuery)
+                      IconButton(
                         onPressed: () {
                           _textController.clear();
                           _onQueryChanged('');
                         },
                         icon: const Icon(Icons.close_rounded, color: Colors.black),
-                      )
-                    : null,
+                        tooltip: 'Clear search',
+                      ),
+                    IconButton(
+                      onPressed: _openAudioSearch,
+                      icon: Icon(
+                        Icons.mic_rounded,
+                        color: SpotifyColors.orangeAccent,
+                      ),
+                      tooltip: 'Hum or Identify Song',
+                    ),
+                  ],
+                ),
                 filled: true,
                 fillColor: Colors.white,
                 contentPadding: const EdgeInsets.symmetric(vertical: 12),
@@ -493,6 +571,247 @@ class _SearchTrackTile extends StatelessWidget {
       child: Icon(
         Icons.music_note_rounded,
         color: SpotifyColors.textSecondary,
+      ),
+    );
+  }
+}
+
+class _AudioSearchModal extends StatefulWidget {
+  const _AudioSearchModal();
+
+  @override
+  State<_AudioSearchModal> createState() => _AudioSearchModalState();
+}
+
+class _AudioSearchModalState extends State<_AudioSearchModal> {
+  static const int _maxListenSeconds = 8;
+
+  final AudioRecorder _recorder = AudioRecorder();
+  StreamSubscription<Amplitude>? _ampSub;
+  Timer? _countdownTimer;
+
+  String? _snippetPath;
+  int _secondsLeft = _maxListenSeconds;
+  double _level = 0.0;
+  bool _isRecording = false;
+  bool _isIdentifying = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _beginListening();
+  }
+
+  @override
+  void dispose() {
+    _countdownTimer?.cancel();
+    _ampSub?.cancel();
+    _recorder.dispose();
+    super.dispose();
+  }
+
+  Future<void> _beginListening() async {
+    setState(() {
+      _error = null;
+      _secondsLeft = _maxListenSeconds;
+      _isRecording = true;
+      _isIdentifying = false;
+    });
+
+    try {
+      final path =
+          await AudioRecognitionService.instance.createTempSnippetPath();
+      _snippetPath = path;
+      await AudioRecognitionService.instance.startRecording(
+        _recorder,
+        outputPath: path,
+      );
+
+      _ampSub = _recorder
+          .onAmplitudeChanged(const Duration(milliseconds: 120))
+          .listen((amp) {
+        if (!mounted) return;
+        // Convert dBFS (~ -50..0) to 0.0..1.0 bar scale.
+        final norm = ((amp.current + 50.0) / 50.0).clamp(0.05, 1.0);
+        setState(() => _level = norm);
+      });
+
+      _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+        if (!mounted) {
+          timer.cancel();
+          return;
+        }
+        if (_secondsLeft <= 1) {
+          timer.cancel();
+          _finishAndIdentify();
+        } else {
+          setState(() => _secondsLeft -= 1);
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isRecording = false;
+        _error = e.toString();
+      });
+    }
+  }
+
+  Future<void> _finishAndIdentify() async {
+    if (_isIdentifying) return;
+    _countdownTimer?.cancel();
+    await _ampSub?.cancel();
+    _ampSub = null;
+
+    setState(() {
+      _isRecording = false;
+      _isIdentifying = true;
+      _error = null;
+    });
+
+    try {
+      final stoppedPath = await _recorder.stop() ?? _snippetPath;
+      if (stoppedPath == null || stoppedPath.isEmpty) {
+        throw const AudioRecognitionException('No recording file captured.');
+      }
+
+      final match =
+          await AudioRecognitionService.instance.identifyAudioFile(stoppedPath);
+      if (!mounted) return;
+      if (match == null) {
+        setState(() {
+          _isIdentifying = false;
+          _error = 'No song match found. Try humming louder or closer to the audio.';
+        });
+        return;
+      }
+      Navigator.of(context).pop(match);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isIdentifying = false;
+        _error = e.toString();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(22, 16, 22, 26),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: SpotifyColors.textSecondary.withValues(alpha: 0.4),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(height: 18),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
+              width: 78 + (_isRecording ? _level * 26 : 0),
+              height: 78 + (_isRecording ? _level * 26 : 0),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: SpotifyColors.orangeAccent.withValues(
+                  alpha: _isRecording ? 0.24 : 0.14,
+                ),
+                border: Border.all(
+                  color: SpotifyColors.orangeAccent,
+                  width: 2,
+                ),
+              ),
+              child: _isIdentifying
+                  ? Padding(
+                      padding: const EdgeInsets.all(22),
+                      child: CircularProgressIndicator(
+                        strokeWidth: 3,
+                        color: SpotifyColors.orangeAccent,
+                      ),
+                    )
+                  : Icon(
+                      _error != null
+                          ? Icons.mic_off_rounded
+                          : Icons.graphic_eq_rounded,
+                      color: SpotifyColors.orangeAccent,
+                      size: 36,
+                    ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              _isIdentifying
+                  ? 'Identifying melody...'
+                  : _isRecording
+                      ? 'Play, sing, or hum (${_secondsLeft}s)'
+                      : 'Could not identify song',
+              style: TextStyle(
+                color: SpotifyColors.textPrimary,
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              _error ??
+                  'Listening for a 5–8 second snippet to match on JioSaavn.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: _error != null
+                    ? const Color(0xFFEF4444)
+                    : SpotifyColors.textSecondary,
+                fontSize: 13,
+              ),
+            ),
+            const SizedBox(height: 18),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                TextButton(
+                  onPressed: () async {
+                    _countdownTimer?.cancel();
+                    try {
+                      await _recorder.cancel();
+                    } catch (_) {}
+                    if (context.mounted) Navigator.of(context).pop();
+                  },
+                  child: Text(
+                    'Cancel',
+                    style: TextStyle(color: SpotifyColors.textSecondary),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                if (_isRecording)
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: SpotifyColors.orangeAccent,
+                      foregroundColor: SpotifyColors.onAccent,
+                    ),
+                    onPressed: _secondsLeft <= (_maxListenSeconds - 3)
+                        ? _finishAndIdentify
+                        : null,
+                    icon: const Icon(Icons.search_rounded),
+                    label: const Text('Identify Now'),
+                  )
+                else if (!_isIdentifying)
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: SpotifyColors.orangeAccent,
+                      foregroundColor: SpotifyColors.onAccent,
+                    ),
+                    onPressed: _beginListening,
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: const Text('Try Again'),
+                  ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

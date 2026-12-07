@@ -33,6 +33,7 @@ class AppController extends ChangeNotifier {
   final EchoTubeAudioHandler audioHandler;
 
   List<Song> _songs = const [];
+  List<ListeningContextEvent> _contextEvents = const [];
   bool _isLoading = true;
   bool _isSyncing = false;
   bool _isBatterySaver = false;
@@ -205,10 +206,12 @@ class AppController extends ChangeNotifier {
       _songs,
       currentSong: currentSong,
       tasteProfile: profile,
+      contextEvents: _contextEvents,
       limit: 15,
     );
     _timeOfDayRecommendations = TasteEngine.instance.recommendForTimeOfDay(
       _songs,
+      contextEvents: _contextEvents,
       currentSong: currentSong,
       limit: 15,
     );
@@ -231,6 +234,7 @@ class AppController extends ChangeNotifier {
       final results = await TasteEngine.instance.discoverNewSongs(
         allExistingSongs: all,
         currentSong: audioHandler.currentSongNotifier.value,
+        contextEvents: _contextEvents,
         limit: 15,
       );
       _discoveredRecommendations = results;
@@ -248,6 +252,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> _reloadFromDb() async {
     _songs = await db.getAllSongs();
+    _contextEvents = await db.getRecentContextEvents();
     _recomputeRecommendations();
   }
 

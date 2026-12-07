@@ -41,6 +41,17 @@ class JioSaavnTrack {
     );
   }
 
+  int get maxBitrate {
+    if (downloadUrls.isEmpty) return 0;
+    var best = 0;
+    for (final entry in downloadUrls) {
+      if (entry.bitrate > best) best = entry.bitrate;
+    }
+    return best;
+  }
+
+  bool get has320Kbps => maxBitrate >= 320;
+
   /// Selects the best stream URL for the requested [quality].
   ///
   /// Sorts [downloadUrls] by bitrate descending:
@@ -244,17 +255,70 @@ class JioSaavnService {
   Future<JioSaavnTrack?> resolveTrackForSong(Song song) async {
     final fullQuery = '${song.title} ${song.artist}'.trim();
     if (fullQuery.isNotEmpty) {
-      final results = await searchSongs(fullQuery, limit: 5);
-      if (results.isNotEmpty) return results.first;
+      final results = await searchSongs(fullQuery, limit: 8);
+      if (results.isNotEmpty) return _pickBestTrack(results, song);
     }
 
     final titleOnly = song.title.trim();
     if (titleOnly.isNotEmpty && titleOnly != fullQuery) {
-      final fallbackResults = await searchSongs(titleOnly, limit: 5);
-      if (fallbackResults.isNotEmpty) return fallbackResults.first;
+      final fallbackResults = await searchSongs(titleOnly, limit: 8);
+      if (fallbackResults.isNotEmpty) {
+        return _pickBestTrack(fallbackResults, song);
+      }
     }
 
     return null;
+  }
+
+  /// Picks the closest matching track while prioritizing 320 kbps availability.
+  static JioSaavnTrack _pickBestTrack(List<JioSaavnTrack> tracks, Song target) {
+    final targetTitle = _normalizeCompare(target.title);
+    final targetArtist = _normalizeCompare(target.artist.split(',').first);
+
+    JioSaavnTrack best = tracks.first;
+    var bestScore = -1.0;
+
+    for (var i = 0; i < tracks.length; i++) {
+      final t = tracks[i];
+      final candTitle = _normalizeCompare(t.title);
+      final candArtist = _normalizeCompare(t.artist);
+
+      var score = (tracks.length - i) * 0.05;
+      if (targetTitle.isNotEmpty) {
+        if (candTitle == targetTitle) {
+          score += 3.0;
+        } else if (candTitle.contains(targetTitle) ||
+            targetTitle.contains(candTitle)) {
+          score += 1.6;
+        }
+      }
+      if (targetArtist.isNotEmpty &&
+          targetArtist != 'unknown artist' &&
+          candArtist.contains(targetArtist)) {
+        score += 1.5;
+      }
+      if (t.has320Kbps) {
+        score += 0.85;
+      } else {
+        score += (t.maxBitrate / 320.0) * 0.4;
+      }
+
+      if (score > bestScore) {
+        bestScore = score;
+        best = t;
+      }
+    }
+    return best;
+  }
+
+  static String _normalizeCompare(String value) =>
+      value.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+
+  static bool isLowerBitrateStreamUrl(String? url) {
+    if (url == null || url.isEmpty) return false;
+    final lower = url.toLowerCase();
+    if (lower.contains('googleapis.com/drive/')) return false;
+    return RegExp(r'_(?:12|48|96|160)\.(?:mp4|m4a|mp3)(?:\?|$)').hasMatch(lower);
   }
 
   Future<List<JioSaavnTrack>> _runSearch(String query, int limit) async {

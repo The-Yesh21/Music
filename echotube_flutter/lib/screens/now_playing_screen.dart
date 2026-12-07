@@ -2,9 +2,11 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 import '../models/song.dart';
+import '../services/audio_dsp_service.dart';
 import '../state/app_controller.dart';
 import '../theme/spotify_theme.dart';
 import '../widgets/elastic_slider.dart';
+import '../widgets/eq_preset_sheet.dart';
 
 class NowPlayingScreen extends StatelessWidget {
   const NowPlayingScreen({
@@ -654,6 +656,56 @@ class _BottomActions extends StatelessWidget {
             color: SpotifyColors.textSecondary,
           ),
           tooltip: 'Queue',
+        ),
+        ValueListenableBuilder<EqPreset>(
+          valueListenable: controller.audioHandler.dsp.presetNotifier,
+          builder: (context, preset, _) {
+            final active = preset != EqPreset.flat;
+            return InkWell(
+              onTap: () => showEqPresetSheet(context, controller),
+              borderRadius: BorderRadius.circular(16),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: active
+                      ? SpotifyColors.orangeAccent.withValues(alpha: 0.16)
+                      : SpotifyColors.elevated,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: active
+                        ? SpotifyColors.orangeAccent.withValues(alpha: 0.65)
+                        : SpotifyColors.divider,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.tune_rounded,
+                      size: 15,
+                      color: active
+                          ? SpotifyColors.orangeAccent
+                          : SpotifyColors.textSecondary,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      preset.shortLabel,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: active
+                            ? SpotifyColors.orangeAccent
+                            : SpotifyColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
         ),
         IconButton(
           onPressed: controller.toggleBatterySaver,

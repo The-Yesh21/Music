@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:youtube_player_iframe/youtube_player_iframe.dart';
 
 import '../models/song.dart';
+import '../services/google_drive_audio_service.dart';
 import '../state/app_controller.dart';
 import '../theme/spotify_theme.dart';
 
@@ -71,11 +72,33 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
   bool _hasMore = true;
   bool _loading = false;
   bool _failed = false;
+  DriveFolderCatalog _driveCatalog = DriveFolderCatalog.empty;
+  bool _driveLoading = false;
+  bool _onlyDrive = false;
 
   @override
   void initState() {
     super.initState();
     _loadMore();
+    _refreshDriveCatalog();
+  }
+
+  Future<void> _refreshDriveCatalog({bool forceRefresh = false}) async {
+    final drive = GoogleDriveAudioService.instance;
+    if (!drive.isConfigured) return;
+    if (mounted) setState(() => _driveLoading = true);
+    try {
+      final catalog = await drive.fetchCatalog(forceRefresh: forceRefresh);
+      if (!mounted) return;
+      setState(() {
+        _driveCatalog = catalog;
+        if (catalog.files.isEmpty) {
+          _onlyDrive = false;
+        }
+      });
+    } finally {
+      if (mounted) setState(() => _driveLoading = false);
+    }
   }
 
   @override
@@ -154,7 +177,7 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
     }
   }
 
-  Song _toPlayableSong(_Upload video) {
+  Song _toPlayableSong(_Upload video, {DriveAudioFile? driveFile}) {
     var clean = video.title.split('|').first.trim();
     clean = clean
         .replaceAll(RegExp(r"^That's Why\s+", caseSensitive: false), '')
@@ -168,6 +191,12 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
       caseSensitive: false,
     ).firstMatch(video.title);
     final artist = composerMatch?.group(1) ?? 'Essential Classics';
+    final matchedDrive =
+        driveFile ?? _driveCatalog.matchUpload(youtubeId: video.id, title: video.title);
+    final driveStreamUrl = matchedDrive != null &&
+            GoogleDriveAudioService.instance.isConfigured
+        ? matchedDrive.streamUrl(GoogleDriveAudioService.apiKey)
+        : null;
 
     return Song(
       songKey: 'essential_classics::${video.id}',
@@ -177,15 +206,90 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
       genre: 'Classical',
       category: 'Happy',
       imageUrl: video.thumbnail,
+      streamUrl: driveStreamUrl,
       isNew: false,
       createdAt: 0,
     );
   }
 
+  Song _toDriveOnlySong(DriveAudioFile file) {
+    final ytId = file.youtubeId;
+    return Song(
+      songKey: (ytId != null && ytId.isNotEmpty)
+          ? 'essential_classics::$ytId'
+          : 'gdrive::${file.id}',
+      title: file.displayTitle,
+      artist: 'Essential Classics',
+      mood: 'Peaceful / Classical',
+      genre: 'Classical',
+      category: 'Happy',
+      imageUrl: (ytId != null && ytId.isNotEmpty)
+          ? 'https://i.ytimg.com/vi/$ytId/mqdefault.jpg'
+          : null,
+      streamUrl: file.streamUrl(GoogleDriveAudioService.apiKey),
+      isNew: false,
+      createdAt: 0,
+    );
+  }
+
+  List<_Upload> get _visibleUploads {
+    if (!_onlyDrive) return _uploads;
+    return _uploads
+        .where(
+          (video) =>
+              _driveCatalog.matchUpload(youtubeId: video.id, title: video.title) !=
+              null,
+        )
+        .toList();
+  }
+
+  List<DriveAudioFile> get _unmatchedDriveFiles {
+    final matchedIds = <String>{};
+    for (final video in _uploads) {
+      final match =
+          _driveCatalog.matchUpload(youtubeId: video.id, title: video.title);
+      if (match != null) matchedIds.add(match.id);
+    }
+    return _driveCatalog.files
+        .where((file) => !matchedIds.contains(file.id))
+        .toList();
+  }
+
+  List<Song> _buildBackgroundQueue() {
+    final driveSongs = <Song>[];
+    final fallbackSongs = <Song>[];
+    final seenKeys = <String>{};
+
+    for (final video in _visibleUploads) {
+      final match =
+          _driveCatalog.matchUpload(youtubeId: video.id, title: video.title);
+      final song = _toPlayableSong(video, driveFile: match);
+      if (seenKeys.add(song.songKey)) {
+        if (match != null) {
+          driveSongs.add(song);
+        } else {
+          fallbackSongs.add(song);
+        }
+      }
+    }
+
+    for (final extra in _unmatchedDriveFiles) {
+      final song = _toDriveOnlySong(extra);
+      if (seenKeys.add(song.songKey)) {
+        driveSongs.add(song);
+      }
+    }
+
+    if (driveSongs.isNotEmpty) {
+      return [...driveSongs, ...fallbackSongs];
+    }
+    return fallbackSongs;
+  }
+
   Future<void> _playUpload(_Upload video) async {
     final ctrl = widget.controller;
     if (ctrl != null) {
-      final queue = _uploads.map(_toPlayableSong).toList();
+      final queue = _buildBackgroundQueue();
       final chosen = _toPlayableSong(video);
       await ctrl.playSong(chosen, queue: queue);
       return;
@@ -263,15 +367,37 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final visibleUploads = _visibleUploads;
+    final extraDriveFiles = _unmatchedDriveFiles;
+    final totalRows = extraDriveFiles.length + visibleUploads.length;
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Peaceful Music')),
+      appBar: AppBar(
+        title: const Text('Peaceful Music'),
+        actions: [
+          if (GoogleDriveAudioService.instance.isConfigured)
+            IconButton(
+              tooltip: 'Refresh Google Drive mixes',
+              onPressed: _driveLoading
+                  ? null
+                  : () => _refreshDriveCatalog(forceRefresh: true),
+              icon: _driveLoading
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.cloud_sync_rounded),
+            ),
+        ],
+      ),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 760),
             child: ListView.builder(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-              itemCount: _uploads.length + 2,
+              itemCount: totalRows + 2,
               itemBuilder: (context, index) {
                 if (index == 0) {
                   return Column(
@@ -292,7 +418,33 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                           }),
                         ),
                       ),
-                      if (widget.controller != null && _uploads.isNotEmpty)
+                      if (_driveCatalog.files.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: [
+                              ChoiceChip(
+                                label: const Text('All Mixes'),
+                                selected: !_onlyDrive,
+                                onSelected: (_) =>
+                                    setState(() => _onlyDrive = false),
+                              ),
+                              ChoiceChip(
+                                label: Text(
+                                  'In Drive (${_driveCatalog.files.length})',
+                                ),
+                                selected: _onlyDrive,
+                                onSelected: (_) =>
+                                    setState(() => _onlyDrive = true),
+                              ),
+                            ],
+                          ),
+                        ),
+                      if (widget.controller != null &&
+                          (visibleUploads.isNotEmpty ||
+                              extraDriveFiles.isNotEmpty))
                         Padding(
                           padding: const EdgeInsets.only(bottom: 10),
                           child: Row(
@@ -304,26 +456,26 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                                     foregroundColor: SpotifyColors.onAccent,
                                   ),
                                   onPressed: () {
-                                    final queue =
-                                        _uploads.map(_toPlayableSong).toList();
+                                    final queue = _buildBackgroundQueue();
                                     widget.controller!.playSongsList(
                                       queue,
                                       shuffle: false,
                                     );
                                   },
                                   icon: const Icon(Icons.play_arrow_rounded),
-                                  label: const Text(
-                                    'Play in Background',
+                                  label: Text(
+                                    _driveCatalog.files.isNotEmpty
+                                        ? 'Play Full Drive Mixes'
+                                        : 'Play in Background',
                                     style:
-                                        TextStyle(fontWeight: FontWeight.w700),
+                                        const TextStyle(fontWeight: FontWeight.w700),
                                   ),
                                 ),
                               ),
                               const SizedBox(width: 10),
                               OutlinedButton.icon(
                                 onPressed: () {
-                                  final queue =
-                                      _uploads.map(_toPlayableSong).toList();
+                                  final queue = _buildBackgroundQueue();
                                   widget.controller!.playSongsList(
                                     queue,
                                     shuffle: true,
@@ -338,14 +490,14 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                     ],
                   );
                 }
-                if (index > _uploads.length) {
+                if (index > totalRows) {
                   if (_loading) {
                     return const Padding(
                       padding: EdgeInsets.all(20),
                       child: Center(child: CircularProgressIndicator()),
                     );
                   }
-                  if (_hasMore) {
+                  if (_hasMore && !_onlyDrive) {
                     return TextButton(
                       onPressed: _loadMore,
                       child: Text(
@@ -355,13 +507,57 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                       ),
                     );
                   }
-                  return _uploads.isEmpty
+                  return totalRows == 0
                       ? const Center(
                           child: Text('No public uploads available.'),
                         )
                       : const SizedBox.shrink();
                 }
-                final video = _uploads[index - 1];
+
+                final rowIdx = index - 1;
+                if (rowIdx < extraDriveFiles.length) {
+                  final file = extraDriveFiles[rowIdx];
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Container(
+                      width: 80,
+                      height: 48,
+                      decoration: BoxDecoration(
+                        color: SpotifyColors.elevated,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        Icons.cloud_done_rounded,
+                        color: SpotifyColors.orangeAccent,
+                      ),
+                    ),
+                    title: Text(file.displayTitle),
+                    subtitle: Text(
+                      'Full Audio · ${file.sizeLabel}',
+                      style: TextStyle(
+                        color: SpotifyColors.orangeAccent,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    trailing: const Icon(Icons.play_arrow_rounded),
+                    onTap: () {
+                      final ctrl = widget.controller;
+                      if (ctrl == null) return;
+                      ctrl.playSong(
+                        _toDriveOnlySong(file),
+                        queue: _buildBackgroundQueue(),
+                      );
+                    },
+                  );
+                }
+
+                final video = visibleUploads[rowIdx - extraDriveFiles.length];
+                final driveMatch = _driveCatalog.matchUpload(
+                  youtubeId: video.id,
+                  title: video.title,
+                );
                 final tile = ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: SizedBox(
@@ -378,6 +574,16 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                     ),
                   ),
                   title: Text(video.title),
+                  subtitle: driveMatch != null
+                      ? Text(
+                          'Full Audio in Drive · ${driveMatch.sizeLabel}',
+                          style: TextStyle(
+                            color: SpotifyColors.orangeAccent,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        )
+                      : null,
                   trailing: const Icon(Icons.play_arrow_rounded),
                   onTap: () => _playUpload(video),
                 );

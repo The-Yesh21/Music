@@ -26,3 +26,13 @@ dist-ssr
 # Vite specifics
 echotube/node_modules
 echotube/dist
+
+# Local secrets & downloaded audio cache
+.env
+.env.*
+!.env.example
+echotube_flutter/dart_defines.json
+peaceful_downloads/
+gdrive_client_secrets.json
+gdrive_token.json
+gdrive_service_account.json

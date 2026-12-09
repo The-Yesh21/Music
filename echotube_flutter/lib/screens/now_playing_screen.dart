@@ -1,8 +1,11 @@
+import 'dart:math' as math;
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 import '../models/song.dart';
 import '../services/audio_dsp_service.dart';
+import '../services/taste_engine.dart';
 import '../state/app_controller.dart';
 import '../theme/spotify_theme.dart';
 import '../widgets/elastic_slider.dart';
@@ -62,7 +65,10 @@ class NowPlayingScreen extends StatelessWidget {
                             ),
                             const Spacer(),
                             _AlbumArtwork(
-                              imageUrl: liveSong.imageUrl,
+                              song: liveSong,
+                              frequency: controller.frequencyStatusFor(liveSong),
+                              sessionPlays: controller.audioHandler
+                                  .sessionPlaysFor(liveSong.songKey),
                               accent: accent,
                             ),
                             const Spacer(),
@@ -214,37 +220,109 @@ class _TopBar extends StatelessWidget {
   }
 }
 
-class _AlbumArtwork extends StatelessWidget {
+class _AlbumArtwork extends StatefulWidget {
   const _AlbumArtwork({
-    required this.imageUrl,
+    required this.song,
+    required this.frequency,
+    required this.sessionPlays,
     required this.accent,
   });
 
-  final String? imageUrl;
+  final Song song;
+  final SongFrequencyStatus frequency;
+  final int sessionPlays;
   final Color accent;
+
+  @override
+  State<_AlbumArtwork> createState() => _AlbumArtworkState();
+}
+
+class _AlbumArtworkState extends State<_AlbumArtwork> {
+  bool _showBack = false;
+
+  String _formatListenTotal(int ms) {
+    final totalSec = ms ~/ 1000;
+    if (totalSec < 60) return '${totalSec}s';
+    final mins = totalSec ~/ 60;
+    if (mins < 60) return '${mins}m';
+    final hrs = mins ~/ 60;
+    return '${hrs}h ${mins % 60}m';
+  }
+
+  String _formatLastPlayed(int? tsMs) {
+    if (tsMs == null || tsMs <= 0) return 'First listen';
+    final diff = DateTime.now().difference(
+      DateTime.fromMillisecondsSinceEpoch(tsMs),
+    );
+    if (diff.inMinutes < 2) return 'Just now';
+    if (diff.inHours < 1) return '${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return '${diff.inHours}h ago';
+    return '${diff.inDays}d ago';
+  }
 
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.of(context).size.width - 56;
     final clampedSize = size.clamp(220.0, 340.0);
-    final url = imageUrl?.trim() ?? '';
 
-    return Container(
-      width: clampedSize,
-      height: clampedSize,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(12),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.55),
-            blurRadius: 28,
-            offset: const Offset(0, 14),
-          ),
-        ],
+    return GestureDetector(
+      onTap: () => setState(() => _showBack = !_showBack),
+      child: TweenAnimationBuilder<double>(
+        tween: Tween<double>(begin: 0, end: _showBack ? 1 : 0),
+        duration: const Duration(milliseconds: 360),
+        curve: Curves.easeInOutCubic,
+        builder: (context, value, _) {
+          final angle = value * math.pi;
+          final isBackVisible = value >= 0.5;
+          final transform = Matrix4.identity()
+            ..setEntry(3, 2, 0.0012)
+            ..rotateY(angle);
+
+          return Transform(
+            alignment: Alignment.center,
+            transform: transform,
+            child: Container(
+              width: clampedSize,
+              height: clampedSize,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.55),
+                    blurRadius: 28,
+                    offset: const Offset(0, 14),
+                  ),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: isBackVisible
+                    ? Transform(
+                        alignment: Alignment.center,
+                        transform: Matrix4.identity()..rotateY(math.pi),
+                        child: _buildBackCard(),
+                      )
+                    : _buildFrontCard(),
+              ),
+            ),
+          );
+        },
       ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: url.isNotEmpty
+    );
+  }
+
+  Widget _buildFrontCard() {
+    final url = widget.song.imageUrl?.trim() ?? '';
+    final plays = widget.song.playCount;
+    final badgeText = plays == 1 ? 'Played 1×' : 'Played $plays×';
+    final badgeColor = widget.frequency.isCapped
+        ? SpotifyColors.orangeAccent
+        : Colors.white;
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        url.isNotEmpty
             ? CachedNetworkImage(
                 imageUrl: url,
                 fit: BoxFit.cover,
@@ -252,6 +330,180 @@ class _AlbumArtwork extends StatelessWidget {
                 errorWidget: (_, _, _) => _fallback(),
               )
             : _fallback(),
+        Positioned(
+          top: 10,
+          right: 10,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.68),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: badgeColor.withValues(alpha: 0.45),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.flip_rounded, size: 13, color: badgeColor),
+                const SizedBox(width: 5),
+                Text(
+                  badgeText,
+                  style: TextStyle(
+                    color: badgeColor,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBackCard() {
+    final song = widget.song;
+    final freq = widget.frequency;
+    final guardColor = freq.isCapped
+        ? SpotifyColors.orangeAccent
+        : SpotifyColors.spotifyGreen;
+    final usedRatio =
+        (freq.recent24hPlays / freq.maxRepeatsPerWindow).clamp(0.0, 1.0);
+
+    return Container(
+      color: SpotifyColors.elevated,
+      padding: const EdgeInsets.all(16),
+      child: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.insights_rounded, size: 16, color: widget.accent),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'PLAY STATS & FREQUENCY',
+                    style: TextStyle(
+                      color: SpotifyColors.textSecondary,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.0,
+                    ),
+                  ),
+                ),
+                Icon(
+                  Icons.flip_to_front_rounded,
+                  size: 16,
+                  color: SpotifyColors.textSecondary,
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Text(
+                  '${song.playCount}',
+                  style: TextStyle(
+                    color: SpotifyColors.textPrimary,
+                    fontSize: 34,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  song.playCount == 1 ? 'time played' : 'times played',
+                  style: TextStyle(
+                    color: SpotifyColors.textSecondary,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: SpotifyColors.surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: SpotifyColors.divider),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  _StatMini(label: 'Full Plays', value: '${song.fullPlayCount}'),
+                  _StatMini(
+                    label: 'Early Skips',
+                    value: '${song.earlySkipCount}',
+                  ),
+                  _StatMini(
+                    label: 'Listen Time',
+                    value: _formatListenTotal(song.totalListenMs),
+                  ),
+                  _StatMini(
+                    label: 'Last Played',
+                    value: _formatLastPlayed(song.lastPlayedAt),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Repeat Guard (Max 2)',
+                  style: TextStyle(
+                    color: SpotifyColors.textPrimary,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  '24h: ${freq.recent24hPlays}/${freq.maxRepeatsPerWindow} • Session: ${widget.sessionPlays}/2',
+                  style: TextStyle(
+                    color: guardColor,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: LinearProgressIndicator(
+                value: usedRatio,
+                minHeight: 6,
+                backgroundColor: SpotifyColors.surface,
+                valueColor: AlwaysStoppedAnimation<Color>(guardColor),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              freq.tierLabel,
+              style: TextStyle(
+                color: guardColor,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              freq.scienceNote,
+              style: TextStyle(
+                color: SpotifyColors.textSecondary,
+                fontSize: 11.5,
+                height: 1.35,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -262,8 +514,40 @@ class _AlbumArtwork extends StatelessWidget {
       child: Icon(
         Icons.music_note_rounded,
         size: 84,
-        color: accent,
+        color: widget.accent,
       ),
+    );
+  }
+}
+
+class _StatMini extends StatelessWidget {
+  const _StatMini({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          value,
+          style: TextStyle(
+            color: SpotifyColors.textPrimary,
+            fontSize: 12.5,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          label,
+          style: TextStyle(
+            color: SpotifyColors.textSecondary,
+            fontSize: 10,
+          ),
+        ),
+      ],
     );
   }
 }

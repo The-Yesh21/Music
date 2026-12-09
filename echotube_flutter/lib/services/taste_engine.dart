@@ -151,6 +151,29 @@ class SongInsight {
   final EmotionCluster emotion;
 }
 
+class SongFrequencyStatus {
+  const SongFrequencyStatus({
+    required this.totalPlays,
+    required this.recent24hPlays,
+    required this.maxRepeatsPerWindow,
+    required this.tierLabel,
+    required this.scienceNote,
+    required this.isCapped,
+    required this.needsCooldown,
+  });
+
+  final int totalPlays;
+  final int recent24hPlays;
+  final int maxRepeatsPerWindow;
+  final String tierLabel;
+  final String scienceNote;
+  final bool isCapped;
+  final bool needsCooldown;
+
+  int get remainingRepeats =>
+      (maxRepeatsPerWindow - recent24hPlays).clamp(0, maxRepeatsPerWindow);
+}
+
 class ContextTasteSummary {
   const ContextTasteSummary({
     required this.songContextScores,
@@ -181,6 +204,96 @@ class TasteEngine {
   TasteEngine._();
 
   static final TasteEngine instance = TasteEngine._();
+
+  static const int maxRepeatsPerWindow = 2;
+  static const int _dayMs = 86400000;
+
+  /// Evaluates playback frequency and hedonic satiation risk using Berlyne's
+  /// Inverted-U Curve & dopamine prediction-error spacing principles.
+  SongFrequencyStatus frequencyStatusFor(
+    Song song, {
+    List<ListeningContextEvent> contextEvents = const [],
+    DateTime? now,
+  }) {
+    final nowMs = (now ?? DateTime.now()).millisecondsSinceEpoch;
+    var recent24h = 0;
+    for (final ev in contextEvents) {
+      if (ev.songKey == song.songKey && (nowMs - ev.playedAt) <= _dayMs) {
+        recent24h += 1;
+      }
+    }
+    if (recent24h == 0 &&
+        song.lastPlayedAt != null &&
+        (nowMs - song.lastPlayedAt!) <= _dayMs &&
+        song.playCount > 0) {
+      recent24h = song.playCount.clamp(1, maxRepeatsPerWindow);
+    }
+
+    final isCapped = recent24h >= maxRepeatsPerWindow;
+    final needsCooldown = isCapped || song.playCount > maxRepeatsPerWindow;
+
+    final String tierLabel;
+    final String scienceNote;
+    if (isCapped) {
+      tierLabel = 'Cooling Down (Max 2/day)';
+      scienceNote =
+          'Frequency cap active: after 2 plays, dopamine prediction error drops toward zero and hedonic adaptation causes earworm fatigue. Spacing keeps this track fresh.';
+    } else if (song.playCount == 0) {
+      tierLabel = 'Unplayed • Fresh';
+      scienceNote =
+          'Berlyne Inverted-U ascent: zero habituation gives maximum novelty reward and crisp auditory attention.';
+    } else if (song.playCount <= maxRepeatsPerWindow) {
+      tierLabel = 'Sweet Spot (${song.playCount} plays)';
+      scienceNote =
+          'Berlyne Inverted-U peak (1–2 plays): optimal familiarity + prediction error balance without neural fatigue.';
+    } else {
+      tierLabel = 'High Frequency (${song.playCount} plays)';
+      scienceNote =
+          'Repeated ${song.playCount}x overall: recommendation weight is lowered automatically so spaced breaks restore emotional punch.';
+    }
+
+    return SongFrequencyStatus(
+      totalPlays: song.playCount,
+      recent24hPlays: recent24h,
+      maxRepeatsPerWindow: maxRepeatsPerWindow,
+      tierLabel: tierLabel,
+      scienceNote: scienceNote,
+      isCapped: isCapped,
+      needsCooldown: needsCooldown,
+    );
+  }
+
+  /// Lowers recommendation score as play frequency rises past 2 plays so
+  /// fresh and moderately played songs stay dominant.
+  static double frequencyScoreAdjustment(
+    Song song, {
+    required int recent24hPlays,
+  }) {
+    if (recent24hPlays >= maxRepeatsPerWindow) return -25.0;
+    if (song.playCount == 0) return 3.5;
+    if (song.playCount <= maxRepeatsPerWindow) return 1.5;
+    return -((song.playCount - maxRepeatsPerWindow) * 3.5).clamp(0.0, 21.0);
+  }
+
+  static int _countRecent24hPlays(
+    Song song,
+    List<ListeningContextEvent> contextEvents,
+    int nowMs,
+  ) {
+    var count = 0;
+    for (final ev in contextEvents) {
+      if (ev.songKey == song.songKey && (nowMs - ev.playedAt) <= _dayMs) {
+        count += 1;
+      }
+    }
+    if (count == 0 &&
+        song.lastPlayedAt != null &&
+        (nowMs - song.lastPlayedAt!) <= _dayMs &&
+        song.playCount > 0) {
+      return song.playCount.clamp(1, maxRepeatsPerWindow);
+    }
+    return count;
+  }
 
   ContextTasteSummary buildContextSummary(
     List<Song> library,
@@ -313,7 +426,8 @@ class TasteEngine {
       if (song.isLiked) w += 4.0;
       if (song.isCustom) w += 2.0;
       if (song.playCount > 0) {
-        w += (song.playCount.clamp(1, 10)) * 1.2;
+        // Cap play-count influence at 2 so overplayed songs don't monopolize taste.
+        w += (song.playCount.clamp(1, maxRepeatsPerWindow)) * 1.1;
       }
       if (song.totalListenMs > 0) {
         w += (song.totalListenMs / 60000.0).clamp(0.0, 6.0) * 1.5;
@@ -404,6 +518,7 @@ class TasteEngine {
         ? _splitTokens(currentSong.mood).map((m) => m.toLowerCase()).toSet()
         : <String>{};
 
+    final nowMs = (now ?? DateTime.now()).millisecondsSinceEpoch;
     final scored = <RecommendedSong>[];
 
     for (final song in library) {
@@ -413,6 +528,9 @@ class TasteEngine {
           (song.earlySkipCount > song.fullPlayCount && !song.isLiked)) {
         continue;
       }
+      final recent24h = _countRecent24hPlays(song, contextEvents, nowMs);
+      // Enforce max-2-repeats guard so no song keeps repeating in recommendations.
+      if (recent24h >= maxRepeatsPerWindow) continue;
 
       var score = 0.0;
       String? reason;
@@ -476,10 +594,9 @@ class TasteEngine {
         reason ??= 'On repeat this ${phase.name}';
       }
 
-      // Surface fresh/unplayed gems in the user's taste instead of only overplayed tracks.
-      if (song.playCount == 0) {
-        score += 2.5;
-      } else if (song.isLiked) {
+      // Keep listening frequency low (boost fresh 0-2 play tracks; decay >2 plays).
+      score += frequencyScoreAdjustment(song, recent24hPlays: recent24h);
+      if (song.isLiked) {
         score += 1.5;
       }
 
@@ -487,10 +604,10 @@ class TasteEngine {
         score -= 12.0;
       }
       if (song.fullPlayCount > 0) {
-        score += song.fullPlayCount * 1.5;
+        score += song.fullPlayCount.clamp(0, maxRepeatsPerWindow) * 1.2;
       }
       if (song.totalListenMs > 0) {
-        score += (song.totalListenMs / 60000.0).clamp(0.0, 4.0);
+        score += (song.totalListenMs / 60000.0).clamp(0.0, 2.5);
       }
 
       if (score > 0) {
@@ -1006,17 +1123,23 @@ class TasteEngine {
     );
     final phaseSongMap = contextSummary.phaseSongScores[phase] ?? const {};
     final phaseArtistMap = contextSummary.phaseArtistScores[phase] ?? const {};
+    final nowMs = (now ?? DateTime.now()).millisecondsSinceEpoch;
     final scored = <RecommendedSong>[];
 
     for (final song in library) {
       if (song.isRemoved) continue;
       if (_isDislikedByEarlySkip(song)) continue;
+      final recent24h = _countRecent24hPlays(song, contextEvents, nowMs);
+      if (recent24h >= maxRepeatsPerWindow) continue;
 
       final emotion = classifyEmotion(song);
       var score = _phaseEmotionAffinity(phase, emotion);
 
+      score += frequencyScoreAdjustment(song, recent24hPlays: recent24h);
       if (song.isLiked) score += 2.5;
-      if (song.fullPlayCount > 0) score += song.fullPlayCount * 1.2;
+      if (song.fullPlayCount > 0) {
+        score += song.fullPlayCount.clamp(0, maxRepeatsPerWindow) * 1.2;
+      }
       if (song.earlySkipCount == 1 && !song.isLiked) score -= 10.0;
       score += (contextSummary.songContextScores[song.songKey] ?? 0) * 0.4;
       score += (phaseSongMap[song.songKey] ?? 0) * 0.9;

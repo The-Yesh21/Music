@@ -327,6 +327,26 @@ class _LibrarySongTile extends StatelessWidget {
                 ),
               ),
             ),
+            if (song.playCount > 0) ...[
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: SpotifyColors.elevated,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  '${song.playCount}×',
+                  style: TextStyle(
+                    color: song.playCount > 2
+                        ? SpotifyColors.orangeAccent
+                        : SpotifyColors.textSecondary,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),

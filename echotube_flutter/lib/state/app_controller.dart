@@ -72,6 +72,12 @@ class AppController extends ChangeNotifier {
   SongInsight insightFor(Song song) =>
       TasteEngine.instance.analyzeSongInsight(song);
 
+  SongFrequencyStatus frequencyStatusFor(Song song) =>
+      TasteEngine.instance.frequencyStatusFor(
+        song,
+        contextEvents: _contextEvents,
+      );
+
   List<Song> get likedSongs =>
       _songs.where((s) => !s.isRemoved && s.isLiked).toList();
 
@@ -97,13 +103,22 @@ class AppController extends ChangeNotifier {
     final seen = <String>{};
     final stack = <Song>[];
 
-    void addShuffled(List<Song> source, int maxTake) {
+    void addShuffled(List<Song> source, int maxTake, {bool allowCapped = false}) {
       final copy = List<Song>.from(source)..shuffle(_random);
+      // Prefer lower-frequency tracks (<= 2 plays) so overplayed tracks cool down.
+      copy.sort((a, b) => (a.playCount > 2 ? 1 : 0).compareTo(b.playCount > 2 ? 1 : 0));
       var taken = 0;
       for (final s in copy) {
         if (stack.length >= 18 || taken >= maxTake) return;
         if (s.earlySkipCount >= 2 ||
             (s.earlySkipCount > s.fullPlayCount && !s.isLiked)) {
+          continue;
+        }
+        if (!allowCapped && frequencyStatusFor(s).isCapped) {
+          continue;
+        }
+        if (audioHandler.sessionPlaysFor(s.songKey) >=
+            TasteEngine.maxRepeatsPerWindow) {
           continue;
         }
         if (!s.isRemoved && seen.add(s.songKey)) {
@@ -122,6 +137,9 @@ class AppController extends ChangeNotifier {
     addShuffled(unplayed, 5);
     addShuffled(likedSongs, 4);
     addShuffled(_songs, 18);
+    if (stack.length < 6) {
+      addShuffled(_songs, 18, allowCapped: true);
+    }
     stack.shuffle(_random);
     _sessionWalkInStack = stack;
     return stack;

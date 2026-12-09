@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:echotube_flutter/data/database_helper.dart';
 import 'package:echotube_flutter/models/song.dart';
 import 'package:echotube_flutter/services/audio_dsp_service.dart';
+import 'package:echotube_flutter/services/audio_player_service.dart';
 import 'package:echotube_flutter/services/audio_recognition_service.dart';
 import 'package:echotube_flutter/services/jiosaavn_service.dart';
 import 'package:echotube_flutter/services/lyric_search_service.dart';
@@ -220,6 +221,131 @@ void main() {
         timestamp: '1700000000',
       );
       expect(sig, isNotEmpty);
+    });
+  });
+
+  group('Max-2 repeat cap & low frequency psychology', () {
+    test('caps tracks played >= 2 times in 24h and cools down overplayed songs', () {
+      final now = DateTime(2026, 12, 8, 21, 0);
+      final nowMs = now.millisecondsSinceEpoch;
+
+      const freshSong = Song(
+        songKey: 'fresh::artist a',
+        title: 'Fresh Track',
+        artist: 'Artist A',
+        mood: 'Chill',
+        genre: 'Lofi',
+        category: 'Lonely',
+        playCount: 0,
+        createdAt: 1,
+      );
+      const overplayedSong = Song(
+        songKey: 'overplayed::artist a',
+        title: 'Overplayed Track',
+        artist: 'Artist A',
+        mood: 'Chill',
+        genre: 'Lofi',
+        category: 'Lonely',
+        playCount: 10,
+        createdAt: 2,
+      );
+      const cappedTodaySong = Song(
+        songKey: 'capped::artist a',
+        title: 'Repeated Twice Today',
+        artist: 'Artist A',
+        mood: 'Chill',
+        genre: 'Lofi',
+        category: 'Lonely',
+        playCount: 2,
+        createdAt: 3,
+      );
+
+      final events = [
+        ListeningContextEvent(
+          songKey: cappedTodaySong.songKey,
+          dayPhase: DayPhase.night.name,
+          hourOfDay: 20,
+          listenedMs: 120000,
+          wasEarlySkip: false,
+          wasRepeat: false,
+          playedAt: nowMs - 3600000,
+        ),
+        ListeningContextEvent(
+          songKey: cappedTodaySong.songKey,
+          dayPhase: DayPhase.night.name,
+          hourOfDay: 21,
+          listenedMs: 120000,
+          wasEarlySkip: false,
+          wasRepeat: true,
+          playedAt: nowMs - 1800000,
+        ),
+      ];
+
+      final statusCapped = TasteEngine.instance.frequencyStatusFor(
+        cappedTodaySong,
+        contextEvents: events,
+        now: now,
+      );
+      expect(statusCapped.recent24hPlays, 2);
+      expect(statusCapped.isCapped, isTrue);
+
+      final recs = TasteEngine.instance.recommendFromLibrary(
+        [overplayedSong, cappedTodaySong, freshSong],
+        contextEvents: events,
+        now: now,
+        limit: 5,
+      );
+
+      // Capped song (2 plays today) is excluded; fresh song outranks 10-play song.
+      expect(
+        recs.where((r) => r.song.songKey == cappedTodaySong.songKey),
+        isEmpty,
+      );
+      expect(recs.first.song.songKey, freshSong.songKey);
+    });
+
+    test('pickNextUncappedIndex skips songs repeated twice and stops when exhausted', () {
+      const s1 = Song(
+        songKey: 's1',
+        title: 'One',
+        artist: 'A',
+        mood: '',
+        genre: '',
+        category: 'Happy',
+        createdAt: 1,
+      );
+      const s2 = Song(
+        songKey: 's2',
+        title: 'Two',
+        artist: 'B',
+        mood: '',
+        genre: '',
+        category: 'Happy',
+        createdAt: 2,
+      );
+      const s3 = Song(
+        songKey: 's3',
+        title: 'Three',
+        artist: 'C',
+        mood: '',
+        genre: '',
+        category: 'Happy',
+        createdAt: 3,
+      );
+
+      final nextIdx = EchoTubeAudioHandler.pickNextUncappedIndex(
+        queue: const [s1, s2, s3],
+        currentIndex: 0,
+        sessionPlayCounts: const {'s1': 2, 's2': 2, 's3': 1},
+      );
+      expect(nextIdx, 2);
+
+      final exhaustedIdx = EchoTubeAudioHandler.pickNextUncappedIndex(
+        queue: const [s1, s2, s3],
+        currentIndex: 0,
+        sessionPlayCounts: const {'s1': 2, 's2': 2, 's3': 2},
+      );
+      expect(exhaustedIdx, isNull);
     });
   });
 }

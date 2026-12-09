@@ -47,6 +47,26 @@ class EchoTubeAudioHandler extends BaseAudioHandler
   final Stopwatch _listeningTime = Stopwatch();
   bool _sourceReadyForTelemetry = false;
   final Set<String> _preResolvingKeys = <String>{};
+  final Map<String, int> _sessionPlayCounts = <String, int>{};
+
+  int sessionPlaysFor(String songKey) => _sessionPlayCounts[songKey] ?? 0;
+
+  static int? pickNextUncappedIndex({
+    required List<Song> queue,
+    required int currentIndex,
+    required Map<String, int> sessionPlayCounts,
+    int maxRepeats = TasteEngine.maxRepeatsPerWindow,
+  }) {
+    if (queue.isEmpty) return null;
+    for (var offset = 1; offset <= queue.length; offset++) {
+      final candidateIdx = (currentIndex + offset) % queue.length;
+      final key = queue[candidateIdx].songKey;
+      if ((sessionPlayCounts[key] ?? 0) < maxRepeats) {
+        return candidateIdx;
+      }
+    }
+    return null;
+  }
 
   late final StreamSubscription<PlaybackEvent> _playbackEventSub;
   late final StreamSubscription<PlayerState> _playerStateSub;
@@ -240,12 +260,30 @@ class EchoTubeAudioHandler extends BaseAudioHandler
   Future<void> seek(Duration position) => _player.seek(position);
 
   @override
-  Future<void> skipToNext() async {
+  Future<void> skipToNext({bool fromAutoplay = false}) async {
     final q = queueNotifier.value;
     if (q.isEmpty) return;
 
-    _flushListenTelemetry(completed: false, isErrorSkip: false);
-    final nextIndex = (_currentIndex + 1) % q.length;
+    if (!fromAutoplay) {
+      _flushListenTelemetry(completed: false, isErrorSkip: false);
+      final nextIndex = (_currentIndex + 1) % q.length;
+      await _loadAndPlayAtIndex(nextIndex);
+      return;
+    }
+
+    final nextIndex = pickNextUncappedIndex(
+      queue: q,
+      currentIndex: _currentIndex,
+      sessionPlayCounts: _sessionPlayCounts,
+    );
+    if (nextIndex == null) {
+      await _player.pause();
+      await _player.seek(Duration.zero);
+      errorNotifier.value =
+          'Queue stopped after 2 repeats per song to protect freshness.';
+      _broadcastPlaybackState();
+      return;
+    }
     await _loadAndPlayAtIndex(nextIndex);
   }
 
@@ -295,7 +333,9 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     if (_sourceReadyForTelemetry &&
         state.processingState == ProcessingState.completed) {
       _flushListenTelemetry(completed: true, isErrorSkip: false);
-      if (isAutoplayNotifier.value) unawaited(skipToNext());
+      if (isAutoplayNotifier.value) {
+        unawaited(skipToNext(fromAutoplay: true));
+      }
     }
   }
 
@@ -460,6 +500,13 @@ class EchoTubeAudioHandler extends BaseAudioHandler
 
       if (generation != _loadGeneration) return;
       _autoSkipCount = 0;
+      _sessionPlayCounts[song.songKey] =
+          (_sessionPlayCounts[song.songKey] ?? 0) + 1;
+      song = song.copyWith(
+        playCount: song.playCount + 1,
+        lastPlayedAt: DateTime.now().millisecondsSinceEpoch,
+      );
+      _updateSongInQueue(song);
       mediaItem.add(_toMediaItem(song, duration: _player.duration));
       await db.recordPlay(song.songKey);
       historyRevision.value++;

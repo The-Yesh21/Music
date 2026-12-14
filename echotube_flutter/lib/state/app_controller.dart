@@ -348,24 +348,166 @@ class AppController extends ChangeNotifier {
     _songs = _songs.where((s) => s.songKey != song.songKey).toList();
     _sessionWalkInStack =
         _sessionWalkInStack.where((s) => s.songKey != song.songKey).toList();
+
+    final isPlayingRemoved =
+        audioHandler.currentSongNotifier.value?.songKey == song.songKey;
+    final activeQueue = List<Song>.from(audioHandler.queueNotifier.value);
+    if (activeQueue.any((s) => s.songKey == song.songKey)) {
+      if (isPlayingRemoved && activeQueue.length > 1) {
+        await audioHandler.skipToNext();
+      }
+      final cleaned = audioHandler.queueNotifier.value
+          .where((s) => s.songKey != song.songKey)
+          .toList();
+      audioHandler.queueNotifier.value = cleaned;
+    }
+
     _recomputeRecommendations();
     notifyListeners();
+  }
+
+  Future<void> restoreSong(Song song) async {
+    await db.insertSongIfMissing(song.copyWith(isRemoved: false));
+    await db.markRemoved(song.songKey, false);
+    await _reloadFromDb();
+    notifyListeners();
+  }
+
+  Song? findLibrarySongForTrack(JioSaavnTrack track) {
+    final key = Song.computeKey(track.title, track.artist);
+    return _songs.where((s) => s.songKey == key).firstOrNull;
+  }
+
+  String _inferCategoryForTrack(JioSaavnTrack track) {
+    final primaryArtist =
+        track.artist.split(',').first.trim().toLowerCase();
+    if (primaryArtist.isNotEmpty && primaryArtist != 'unknown artist') {
+      final match = _songs.where(
+        (s) =>
+            !s.isRemoved &&
+            s.artist.toLowerCase().contains(primaryArtist),
+      ).firstOrNull;
+      if (match != null) return match.category;
+    }
+    final temp = track.toSong('Happy');
+    final emotion = TasteEngine.instance.classifyEmotion(temp);
+    switch (emotion) {
+      case EmotionCluster.heartbreak:
+      case EmotionCluster.chill:
+        return 'Lonely';
+      case EmotionCluster.euphoria:
+        return 'Enjoyment';
+      case EmotionCluster.warmth:
+      case EmotionCluster.sunshine:
+        return 'Happy';
+    }
+  }
+
+  /// Builds a list of similar tracks from the existing library/playlist to
+  /// queue immediately after playing a searched [seed].
+  List<Song> buildSimilarLibraryQueue(Song seed, {int limit = 20}) {
+    final ranked = TasteEngine.instance.recommendFromLibrary(
+      _songs,
+      currentSong: seed,
+      contextEvents: _contextEvents,
+      limit: limit,
+    );
+    final result = <Song>[
+      for (final rec in ranked) rec.song,
+    ];
+    final seenKeys = <String>{seed.songKey, ...result.map((s) => s.songKey)};
+
+    if (result.length < limit) {
+      final seedEmotion = TasteEngine.instance.classifyEmotion(seed);
+      for (final s in _songs) {
+        if (result.length >= limit) break;
+        if (s.isRemoved || seenKeys.contains(s.songKey)) continue;
+        if (s.earlySkipCount >= 2 || frequencyStatusFor(s).isCapped) continue;
+        final sameCategory =
+            s.category.toLowerCase() == seed.category.toLowerCase();
+        final sameEmotion =
+            TasteEngine.instance.classifyEmotion(s) == seedEmotion;
+        if (sameCategory || sameEmotion) {
+          seenKeys.add(s.songKey);
+          result.add(s);
+        }
+      }
+    }
+    return result;
+  }
+
+  /// Plays a track from Search and queues similar tracks from the existing
+  /// playlists right behind it. Returns how many similar songs were queued.
+  Future<int> playSearchTrack(JioSaavnTrack track) async {
+    final quality = audioHandler.qualityNotifier.value;
+    final existing = findLibrarySongForTrack(track);
+    final categoryHint = existing?.category ?? _inferCategoryForTrack(track);
+    final streamUrl = track.bestUrlForQuality(quality);
+
+    Song seed;
+    if (existing != null) {
+      seed = existing.copyWith(
+        streamUrl: streamUrl ?? existing.streamUrl,
+        imageUrl: (track.imageUrl != null && track.imageUrl!.isNotEmpty)
+            ? track.imageUrl
+            : existing.imageUrl,
+        apiId: track.id.isNotEmpty ? track.id : existing.apiId,
+      );
+    } else {
+      final raw = track.toSong(categoryHint, quality: quality);
+      final emotionLabel = TasteEngine.instance.classifyEmotion(raw).label;
+      seed = raw.copyWith(
+        mood: raw.mood.isNotEmpty ? raw.mood : emotionLabel,
+        genre: raw.genre.isNotEmpty ? raw.genre : 'Pop',
+      );
+    }
+
+    final similar = buildSimilarLibraryQueue(seed, limit: 20);
+    await audioHandler.playQueue(
+      <Song>[seed, ...similar],
+      startIndex: 0,
+      shuffle: false,
+    );
+    return similar.length;
   }
 
   Future<Song> addSearchTrackToCategory(
     JioSaavnTrack track,
     String category,
   ) async {
-    final song = track.toSong(category).copyWith(
-          isCustom: true,
-          isNew: true,
-          pendingSync: true,
-          createdAt: DateTime.now().millisecondsSinceEpoch,
-        );
+    final quality = audioHandler.qualityNotifier.value;
+    final existing = findLibrarySongForTrack(track);
+    final base = track.toSong(category, quality: quality);
+    final emotionLabel = TasteEngine.instance.classifyEmotion(base).label;
+
+    final song = (existing ?? base).copyWith(
+      category: category,
+      mood: (existing != null && existing.mood.isNotEmpty)
+          ? existing.mood
+          : emotionLabel,
+      genre: (existing != null && existing.genre.isNotEmpty)
+          ? existing.genre
+          : (track.language.isNotEmpty ? track.language : category),
+      streamUrl: track.bestUrlForQuality(quality) ?? existing?.streamUrl,
+      imageUrl: (track.imageUrl != null && track.imageUrl!.isNotEmpty)
+          ? track.imageUrl
+          : existing?.imageUrl,
+      apiId: track.id.isNotEmpty ? track.id : existing?.apiId,
+      isCustom: true,
+      isNew: true,
+      isRemoved: false,
+      pendingSync: true,
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+    );
     await db.saveCustomSong(song);
+    audioHandler.updateSongInQueue(song);
     await _reloadFromDb();
     notifyListeners();
-    unawaited(CloudSyncService.instance.pushSongToCloud(song));
+    unawaited(
+      CloudSyncService.instance.pushSongToCloud(song).then((ok) async {
+        if (ok) await db.markSynced(song.songKey);
+      }),
+    );
     return song;
   }
 

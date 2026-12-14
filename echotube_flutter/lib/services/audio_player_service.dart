@@ -597,6 +597,8 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     queue.add(songs.map(_toMediaItem).toList());
   }
 
+  void updateSongInQueue(Song updated) => _updateSongInQueue(updated);
+
   void _updateSongInQueue(Song updated) {
     final q = List<Song>.from(queueNotifier.value);
     final idx = q.indexWhere((s) => s.songKey == updated.songKey);

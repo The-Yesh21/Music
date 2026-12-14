@@ -517,6 +517,8 @@ class TasteEngine {
     final currentMoods = currentSong != null
         ? _splitTokens(currentSong.mood).map((m) => m.toLowerCase()).toSet()
         : <String>{};
+    final currentEmotion =
+        currentSong != null ? classifyEmotion(currentSong) : null;
 
     final nowMs = (now ?? DateTime.now()).millisecondsSinceEpoch;
     final scored = <RecommendedSong>[];
@@ -585,6 +587,10 @@ class TasteEngine {
 
       // Context-aware hybrid weighting (time-of-day emotion + SQLite history).
       final emotion = classifyEmotion(song);
+      if (currentEmotion != null && emotion == currentEmotion) {
+        score += 4.5;
+        reason ??= 'Matches ${emotion.label} vibe';
+      }
       score += _phaseEmotionAffinity(phase, emotion) * 0.55;
       score += (phaseEmotionMap[emotion] ?? 0) * 0.35;
       score += (contextSummary.songContextScores[song.songKey] ?? 0) * 0.45;

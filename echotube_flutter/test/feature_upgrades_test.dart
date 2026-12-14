@@ -348,4 +348,90 @@ void main() {
       expect(exhaustedIdx, isNull);
     });
   });
+
+  group('Search add-to-playlist & similar library queue', () {
+    test('new searched seed queues matching mood/category songs from library', () {
+      const searchedSeed = Song(
+        songKey: 'new song::unknown',
+        title: 'Midnight Rain Remix',
+        artist: 'New Artist',
+        mood: 'Chill / Lofi',
+        genre: 'Lofi',
+        category: 'Lonely',
+        createdAt: 1,
+      );
+      const matchingLibSong = Song(
+        songKey: 'existing lofi::chill beat',
+        title: 'Rainy Coffee',
+        artist: 'Chill Beat',
+        mood: 'Chill / Smooth',
+        genre: 'Lofi',
+        category: 'Lonely',
+        createdAt: 2,
+      );
+      const mismatchLibSong = Song(
+        songKey: 'hype banger::dj',
+        title: 'Club Banger',
+        artist: 'DJ',
+        mood: 'Party / EDM',
+        genre: 'Dance',
+        category: 'Enjoyment',
+        createdAt: 3,
+      );
+
+      final recs = TasteEngine.instance.recommendFromLibrary(
+        const [mismatchLibSong, matchingLibSong],
+        currentSong: searchedSeed,
+        limit: 5,
+      );
+      expect(recs, isNotEmpty);
+      expect(recs.first.song.songKey, matchingLibSong.songKey);
+    });
+
+    test('saveCustomSong restores removed song and persists category, mood & genre', () async {
+      final db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
+      await DatabaseHelper.createSchema(db);
+      final helper = DatabaseHelper.forTesting(db);
+
+      const initial = Song(
+        songKey: 'as it was::harry styles',
+        title: 'As It Was',
+        artist: 'Harry Styles',
+        mood: '',
+        genre: '',
+        category: 'Happy',
+        isRemoved: true,
+        createdAt: 100,
+      );
+      await helper.insertSongIfMissing(initial);
+
+      final updated = initial.copyWith(
+        category: 'Enjoyment',
+        mood: 'Upbeat',
+        genre: 'English',
+        isRemoved: false,
+        isCustom: true,
+        pendingSync: true,
+        createdAt: 200,
+      );
+      await helper.saveCustomSong(updated);
+
+      final all = await helper.getAllSongs();
+      expect(all.length, 1);
+      expect(all.first.category, 'Enjoyment');
+      expect(all.first.mood, 'Upbeat');
+      expect(all.first.genre, 'English');
+      expect(all.first.isCustom, isTrue);
+      expect(all.first.pendingSync, isTrue);
+
+      // Removing hides it from getAllSongs(); un-marking restores it intact.
+      await helper.markRemoved(updated.songKey, true);
+      expect(await helper.getAllSongs(), isEmpty);
+      await helper.markRemoved(updated.songKey, false);
+      final restored = await helper.getAllSongs();
+      expect(restored.length, 1);
+      expect(restored.first.songKey, updated.songKey);
+      await db.close();
+    });
+  });
 }

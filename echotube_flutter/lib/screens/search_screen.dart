@@ -30,6 +30,7 @@ class _SearchScreenState extends State<SearchScreen> {
   List<SmartSearchResult> _results = const [];
   bool _isSearching = false;
   String? _error;
+  int _searchGeneration = 0;
 
   @override
   void dispose() {
@@ -42,6 +43,7 @@ class _SearchScreenState extends State<SearchScreen> {
     _debounce?.cancel();
     final trimmed = value.trim();
     if (trimmed.isEmpty) {
+      _searchGeneration++;
       setState(() {
         _results = const [];
         _isSearching = false;
@@ -56,6 +58,7 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   Future<void> _performSearch(String query) async {
+    final generation = ++_searchGeneration;
     setState(() {
       _isSearching = true;
       _error = null;
@@ -66,13 +69,13 @@ class _SearchScreenState extends State<SearchScreen> {
         query,
         localLibrary: widget.controller.songs,
       );
-      if (!mounted) return;
+      if (!mounted || generation != _searchGeneration) return;
       setState(() {
         _results = tracks;
         _isSearching = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || generation != _searchGeneration) return;
       setState(() {
         _error = 'Could not fetch search results. Check your connection.';
         _isSearching = false;
@@ -132,7 +135,7 @@ class _SearchScreenState extends State<SearchScreen> {
         _isSearching = false;
       });
       if (hits.isNotEmpty) {
-        await widget.controller.audioHandler.playSong(hits.first.track.toSong('Happy'));
+        await widget.controller.playSearchTrack(hits.first.track);
       }
     } catch (_) {
       if (!mounted) return;
@@ -143,9 +146,32 @@ class _SearchScreenState extends State<SearchScreen> {
     }
   }
 
-  Future<void> _handleTrackTap(JioSaavnTrack track) async {
-    await widget.controller.audioHandler.playSong(track.toSong('Happy'));
-    if (!mounted) return;
+  Future<void> _playSearchResult(JioSaavnTrack track) async {
+    try {
+      final similarCount = await widget.controller.playSearchTrack(track);
+      if (!mounted) return;
+      if (similarCount > 0) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              duration: const Duration(seconds: 2),
+              content: Text(
+                'Playing "${track.title}" • $similarCount similar tracks queued',
+              ),
+            ),
+          );
+      }
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not play "${track.title}".')),
+      );
+    }
+  }
+
+  Future<void> _showAddToMoodSheet(JioSaavnTrack track) async {
+    final existing = widget.controller.findLibrarySongForTrack(track);
 
     await showModalBottomSheet<void>(
       context: context,
@@ -158,7 +184,9 @@ class _SearchScreenState extends State<SearchScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Save "${track.title}" to Mood',
+                  existing != null
+                      ? '"${track.title}" (In ${existing.category})'
+                      : 'Save "${track.title}" to Mood',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -178,43 +206,99 @@ class _SearchScreenState extends State<SearchScreen> {
                 ),
                 const SizedBox(height: 16),
                 ...kCategories.map(
-                  (category) => Padding(
-                    padding: EdgeInsets.only(bottom: 8),
-                    child: ListTile(
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      tileColor: SpotifyColors.elevated,
-                      leading: CircleAvatar(
-                        backgroundColor:
-                            moodColor(category).withValues(alpha: 0.2),
-                        child: Icon(
-                          Icons.library_music_rounded,
-                          color: moodColor(category),
-                          size: 20,
+                  (category) {
+                    final alreadyHere = existing?.category == category;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: ListTile(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
                         ),
+                        tileColor: SpotifyColors.elevated,
+                        leading: CircleAvatar(
+                          backgroundColor:
+                              moodColor(category).withValues(alpha: 0.2),
+                          child: Icon(
+                            Icons.library_music_rounded,
+                            color: moodColor(category),
+                            size: 20,
+                          ),
+                        ),
+                        title: Text(
+                          category,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        trailing: Icon(
+                          alreadyHere
+                              ? Icons.check_circle_rounded
+                              : Icons.add_circle_outline_rounded,
+                          color: alreadyHere ? SpotifyColors.spotifyGreen : null,
+                        ),
+                        onTap: () async {
+                          Navigator.of(ctx).pop();
+                          await widget.controller
+                              .addSearchTrackToCategory(track, category);
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context)
+                            ..hideCurrentSnackBar()
+                            ..showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Saved "${track.title}" to $category',
+                                ),
+                              ),
+                            );
+                        },
                       ),
-                      title: Text(
-                        category,
-                        style: const TextStyle(fontWeight: FontWeight.w600),
+                    );
+                  },
+                ),
+                if (existing != null) ...[
+                  const SizedBox(height: 4),
+                  ListTile(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      side: BorderSide(
+                        color: const Color(0xFFEF4444).withValues(alpha: 0.45),
                       ),
-                      trailing: const Icon(Icons.add_circle_outline_rounded),
-                      onTap: () async {
-                        Navigator.of(ctx).pop();
-                        await widget.controller
-                            .addSearchTrackToCategory(track, category);
-                        if (!mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
+                    ),
+                    tileColor: const Color(0xFFEF4444).withValues(alpha: 0.1),
+                    leading: const CircleAvatar(
+                      backgroundColor: Color(0x33EF4444),
+                      child: Icon(
+                        Icons.playlist_remove_rounded,
+                        color: Color(0xFFEF4444),
+                        size: 20,
+                      ),
+                    ),
+                    title: Text(
+                      'Remove from ${existing.category}',
+                      style: const TextStyle(
+                        color: Color(0xFFEF4444),
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    onTap: () async {
+                      Navigator.of(ctx).pop();
+                      await widget.controller.removeSong(existing);
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context)
+                        ..hideCurrentSnackBar()
+                        ..showSnackBar(
                           SnackBar(
                             content: Text(
-                              'Saved "${track.title}" to $category',
+                              'Removed "${existing.title}" from ${existing.category}',
+                            ),
+                            action: SnackBarAction(
+                              label: 'UNDO',
+                              onPressed: () =>
+                                  widget.controller.restoreSong(existing),
                             ),
                           ),
                         );
-                      },
-                    ),
+                    },
                   ),
-                ),
+                ],
               ],
             ),
           ),
@@ -352,15 +436,26 @@ class _SearchScreenState extends State<SearchScreen> {
                                   ),
                                 ),
                               )
-                            : ListView.builder(
-                                padding: const EdgeInsets.only(bottom: 130),
-                                itemCount: _results.length,
-                                itemBuilder: (_, index) {
-                                  final item = _results[index];
-                                  return _SearchTrackTile(
-                                    track: item.track,
-                                    sourceLabel: item.sourceLabel,
-                                    onTap: () => _handleTrackTap(item.track),
+                            : ListenableBuilder(
+                                listenable: widget.controller,
+                                builder: (_, _) {
+                                  return ListView.builder(
+                                    padding: const EdgeInsets.only(bottom: 130),
+                                    itemCount: _results.length,
+                                    itemBuilder: (_, index) {
+                                      final item = _results[index];
+                                      final saved = widget.controller
+                                          .findLibrarySongForTrack(item.track);
+                                      return _SearchTrackTile(
+                                        track: item.track,
+                                        sourceLabel: item.sourceLabel,
+                                        savedCategory: saved?.category,
+                                        onTap: () =>
+                                            _playSearchResult(item.track),
+                                        onAddTap: () =>
+                                            _showAddToMoodSheet(item.track),
+                                      );
+                                    },
                                   );
                                 },
                               ),
@@ -514,16 +609,27 @@ class _SearchTrackTile extends StatelessWidget {
   const _SearchTrackTile({
     required this.track,
     required this.sourceLabel,
+    this.savedCategory,
     required this.onTap,
+    required this.onAddTap,
   });
 
   final JioSaavnTrack track;
   final String sourceLabel;
+  final String? savedCategory;
   final VoidCallback onTap;
+  final VoidCallback onAddTap;
 
   @override
   Widget build(BuildContext context) {
     final url = (track.imageUrl ?? '').trim();
+    final isSaved = savedCategory != null && savedCategory!.isNotEmpty;
+    final subtitleParts = <String>[
+      track.artist,
+      if (sourceLabel != 'Direct Match') sourceLabel,
+      if (isSaved) 'In $savedCategory',
+    ];
+
     return ListTile(
       onTap: onTap,
       leading: ClipRRect(
@@ -551,16 +657,26 @@ class _SearchTrackTile extends StatelessWidget {
         ),
       ),
       subtitle: Text(
-        sourceLabel == 'Direct Match'
-            ? track.artist
-            : '${track.artist} • $sourceLabel',
+        subtitleParts.join(' • '),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: TextStyle(color: SpotifyColors.textSecondary),
+        style: TextStyle(
+          color: isSaved
+              ? SpotifyColors.orangeAccent
+              : SpotifyColors.textSecondary,
+        ),
       ),
-      trailing: Icon(
-        Icons.add_circle_outline_rounded,
-        color: SpotifyColors.textSecondary,
+      trailing: IconButton(
+        onPressed: onAddTap,
+        tooltip: isSaved ? 'In $savedCategory • Change playlist' : 'Add to playlist',
+        icon: Icon(
+          isSaved
+              ? Icons.check_circle_rounded
+              : Icons.add_circle_outline_rounded,
+          color: isSaved
+              ? SpotifyColors.spotifyGreen
+              : SpotifyColors.orangeAccent,
+        ),
       ),
     );
   }

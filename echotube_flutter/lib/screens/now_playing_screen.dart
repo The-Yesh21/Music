@@ -941,6 +941,31 @@ class _BottomActions extends StatelessWidget {
           ),
           tooltip: 'Queue',
         ),
+        if (controller.songs.any((s) => s.songKey == song.songKey))
+          IconButton(
+            onPressed: () async {
+              await controller.removeSong(song);
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context)
+                ..hideCurrentSnackBar()
+                ..showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      'Removed "${song.title}" from ${song.category}',
+                    ),
+                    action: SnackBarAction(
+                      label: 'UNDO',
+                      onPressed: () => controller.restoreSong(song),
+                    ),
+                  ),
+                );
+            },
+            icon: Icon(
+              Icons.playlist_remove_rounded,
+              color: const Color(0xFFEF4444).withValues(alpha: 0.9),
+            ),
+            tooltip: 'Remove from Playlist',
+          ),
         ValueListenableBuilder<EqPreset>(
           valueListenable: controller.audioHandler.dsp.presetNotifier,
           builder: (context, preset, _) {

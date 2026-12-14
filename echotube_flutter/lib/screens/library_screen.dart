@@ -375,6 +375,9 @@ class _LibrarySongTile extends StatelessWidget {
                   controller.downloadSong(song);
                 }
               },
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+              padding: EdgeInsets.zero,
               icon: Icon(
                 song.isDownloaded
                     ? Icons.download_done_rounded
@@ -388,6 +391,9 @@ class _LibrarySongTile extends StatelessWidget {
             ),
           IconButton(
             onPressed: () => controller.toggleLike(song),
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            padding: EdgeInsets.zero,
             icon: Icon(
               song.isLiked ? Icons.favorite : Icons.favorite_border,
               size: 20,
@@ -397,7 +403,34 @@ class _LibrarySongTile extends StatelessWidget {
             ),
             tooltip: song.isLiked ? 'Unlike' : 'Like',
           ),
+          IconButton(
+            onPressed: () async {
+              await controller.removeSong(song);
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context)
+                ..hideCurrentSnackBar()
+                ..showSnackBar(
+                  SnackBar(
+                    content: Text('Removed "${song.title}" from ${song.category}'),
+                    action: SnackBarAction(
+                      label: 'UNDO',
+                      onPressed: () => controller.restoreSong(song),
+                    ),
+                  ),
+                );
+            },
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            padding: EdgeInsets.zero,
+            icon: Icon(
+              Icons.remove_circle_outline_rounded,
+              size: 20,
+              color: const Color(0xFFEF4444).withValues(alpha: 0.85),
+            ),
+            tooltip: 'Remove from Playlist',
+          ),
           PopupMenuButton<String>(
+            padding: EdgeInsets.zero,
             color: SpotifyColors.elevated,
             icon: Icon(
               Icons.more_vert_rounded,

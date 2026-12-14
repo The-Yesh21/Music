@@ -217,11 +217,16 @@ class DatabaseHelper {
     batch.update(
       songsTable,
       {
+        'title': song.title,
+        'artist': song.artist,
         'category': song.category,
+        if (song.mood.isNotEmpty) 'mood': song.mood,
+        if (song.genre.isNotEmpty) 'genre': song.genre,
         'is_new': 1,
         'is_custom': 1,
         'is_removed': 0,
         'pending_sync': 1,
+        'created_at': song.createdAt,
         if (song.streamUrl != null) 'stream_url': song.streamUrl,
         if (song.imageUrl != null) 'image_url': song.imageUrl,
         if (song.apiId != null) 'api_id': song.apiId,

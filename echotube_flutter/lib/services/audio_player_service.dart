@@ -251,10 +251,79 @@ class EchoTubeAudioHandler extends BaseAudioHandler
   }
 
   @override
-  Future<void> play() => _player.play();
+  Future<void> play() async {
+    await _restoreVolumeIfNeeded();
+    return _player.play();
+  }
 
   @override
-  Future<void> pause() => _player.pause();
+  Future<void> pause() {
+    _fadeGeneration++;
+    return _player.pause();
+  }
+
+  int _fadeGeneration = 0;
+  bool _volumeDimmed = false;
+
+  Future<void> _restoreVolumeIfNeeded() async {
+    if (!_volumeDimmed) return;
+    _volumeDimmed = false;
+    try {
+      await _player.setVolume(1.0);
+    } catch (_) {
+      // Player may be disposing.
+    }
+  }
+
+  /// Smoothly lowers playback volume over [duration] and pauses once finished.
+  /// Returns `true` if playback was paused by the fade, or `false` if cancelled
+  /// (for example because the user woke the phone or stopped playback manually).
+  Future<bool> fadeOutAndPause({
+    Duration duration = const Duration(seconds: 20),
+    bool Function()? shouldCancel,
+    int steps = 20,
+  }) async {
+    if (!_player.playing) return false;
+    final gen = ++_fadeGeneration;
+    _volumeDimmed = true;
+    final safeSteps = steps < 1 ? 1 : steps;
+    final stepDelay = Duration(
+      milliseconds: (duration.inMilliseconds / safeSteps).round().clamp(1, 2000),
+    );
+
+    try {
+      for (var i = 1; i <= safeSteps; i++) {
+        if (gen != _fadeGeneration ||
+            !_player.playing ||
+            (shouldCancel?.call() ?? false)) {
+          await _restoreVolumeIfNeeded();
+          return false;
+        }
+        final nextVolume = (1.0 - (i / safeSteps)).clamp(0.0, 1.0);
+        await _player.setVolume(nextVolume);
+        await Future<void>.delayed(stepDelay);
+      }
+
+      if (gen != _fadeGeneration || (shouldCancel?.call() ?? false)) {
+        await _restoreVolumeIfNeeded();
+        return false;
+      }
+
+      _flushListenTelemetry(completed: false, isErrorSkip: false);
+      await _player.pause();
+      await _restoreVolumeIfNeeded();
+      _broadcastPlaybackState();
+      return true;
+    } catch (_) {
+      await _restoreVolumeIfNeeded();
+      return false;
+    }
+  }
+
+  void cancelFadeOut() {
+    _fadeGeneration++;
+    unawaited(_restoreVolumeIfNeeded());
+  }
 
   @override
   Future<void> seek(Duration position) => _player.seek(position);
@@ -304,10 +373,12 @@ class EchoTubeAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> stop() async {
+    _fadeGeneration++;
     _loadGeneration++;
     isResolvingNotifier.value = false;
     _flushListenTelemetry(completed: false, isErrorSkip: false);
     await _player.stop();
+    await _restoreVolumeIfNeeded();
     _broadcastPlaybackState();
     await super.stop();
   }

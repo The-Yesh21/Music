@@ -10,6 +10,7 @@ import '../state/app_controller.dart';
 import '../theme/spotify_theme.dart';
 import '../widgets/elastic_slider.dart';
 import '../widgets/eq_preset_sheet.dart';
+import '../widgets/sleep_timer_sheet.dart';
 
 class NowPlayingScreen extends StatelessWidget {
   const NowPlayingScreen({
@@ -202,6 +203,29 @@ class _TopBar extends StatelessWidget {
                   ),
                 ),
               ),
+            );
+          },
+        ),
+        ListenableBuilder(
+          listenable: controller.sleepTimer,
+          builder: (context, _) {
+            final snap = controller.sleepTimer.snapshot;
+            return IconButton(
+              onPressed: () => showSleepTimerSheet(context, controller),
+              icon: Icon(
+                snap.isActive
+                    ? Icons.bedtime_rounded
+                    : Icons.bedtime_outlined,
+                size: 21,
+                color: snap.isCountingDown || snap.isFadingOut
+                    ? SpotifyColors.orangeAccent
+                    : snap.isActive
+                        ? SpotifyColors.textPrimary
+                        : SpotifyColors.textSecondary,
+              ),
+              tooltip: snap.isActive
+                  ? 'Sleep Timer (${snap.shortBadge})'
+                  : 'Sleep Timer',
             );
           },
         ),

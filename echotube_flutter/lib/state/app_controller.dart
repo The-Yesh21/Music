@@ -11,6 +11,7 @@ import '../services/audio_player_service.dart';
 import '../services/cloud_sync_service.dart';
 import '../services/jiosaavn_service.dart';
 import '../services/offline_download_service.dart';
+import '../services/sleep_timer_service.dart';
 import '../services/taste_engine.dart';
 import '../services/youtube_playlist_service.dart';
 import '../theme/spotify_theme.dart';
@@ -27,10 +28,25 @@ class AppController extends ChangeNotifier {
   AppController({
     required this.db,
     required this.audioHandler,
-  });
+    SleepTimerService? sleepTimer,
+  }) : sleepTimer = sleepTimer ??
+            SleepTimerService(
+              isPlaying: () => audioHandler.isPlaying,
+              playingStream: audioHandler.playingStream,
+              onFadeOutAndPause: ({
+                required Duration duration,
+                required bool Function() shouldCancel,
+              }) =>
+                  audioHandler.fadeOutAndPause(
+                duration: duration,
+                shouldCancel: shouldCancel,
+              ),
+              onCancelFadeOut: audioHandler.cancelFadeOut,
+            );
 
   final DatabaseHelper db;
   final EchoTubeAudioHandler audioHandler;
+  final SleepTimerService sleepTimer;
 
   List<Song> _songs = const [];
   List<ListeningContextEvent> _contextEvents = const [];
@@ -200,6 +216,7 @@ class AppController extends ChangeNotifier {
       unawaited(audioHandler.playQueue(stack, startIndex: 0, shuffle: false));
     }
 
+    unawaited(sleepTimer.init());
     unawaited(refreshDiscovery());
     unawaited(syncNow());
   }
@@ -628,6 +645,7 @@ class AppController extends ChangeNotifier {
   void dispose() {
     audioHandler.currentSongNotifier.removeListener(_onCurrentSongChanged);
     audioHandler.historyRevision.removeListener(_onHistoryChanged);
+    sleepTimer.dispose();
     themeNotifier.dispose();
     super.dispose();
   }

@@ -11,6 +11,7 @@ import '../services/audio_player_service.dart';
 import '../services/cloud_sync_service.dart';
 import '../services/jiosaavn_service.dart';
 import '../services/offline_download_service.dart';
+import '../services/sleep_timer_service.dart';
 import '../services/taste_engine.dart';
 import '../services/youtube_playlist_service.dart';
 import '../theme/spotify_theme.dart';
@@ -27,10 +28,26 @@ class AppController extends ChangeNotifier {
   AppController({
     required this.db,
     required this.audioHandler,
-  });
+    SleepTimerService? sleepTimer,
+  }) : sleepTimer =
+           sleepTimer ??
+           SleepTimerService(
+             isPlaying: () => audioHandler.isPlaying,
+             playingStream: audioHandler.playingStream,
+             onFadeOutAndPause:
+                 ({
+                   required Duration duration,
+                   required bool Function() shouldCancel,
+                 }) => audioHandler.fadeOutAndPause(
+                   duration: duration,
+                   shouldCancel: shouldCancel,
+                 ),
+             onCancelFadeOut: audioHandler.cancelFadeOut,
+           );
 
   final DatabaseHelper db;
   final EchoTubeAudioHandler audioHandler;
+  final SleepTimerService sleepTimer;
 
   List<Song> _songs = const [];
   List<ListeningContextEvent> _contextEvents = const [];
@@ -57,7 +74,8 @@ class AppController extends ChangeNotifier {
   bool get isSyncing => _isSyncing;
   bool get isBatterySaver => _isBatterySaver;
   bool get isDarkMode => _isDarkMode;
-  Map<String, double> get downloadProgress => Map.unmodifiable(_downloadProgress);
+  Map<String, double> get downloadProgress =>
+      Map.unmodifiable(_downloadProgress);
   List<String> get topArtists => _topArtists;
   List<String> get topGenres => _topGenres;
   List<RecommendedSong> get recommendedLibrary => _recommendedLibrary;
@@ -72,11 +90,8 @@ class AppController extends ChangeNotifier {
   SongInsight insightFor(Song song) =>
       TasteEngine.instance.analyzeSongInsight(song);
 
-  SongFrequencyStatus frequencyStatusFor(Song song) =>
-      TasteEngine.instance.frequencyStatusFor(
-        song,
-        contextEvents: _contextEvents,
-      );
+  SongFrequencyStatus frequencyStatusFor(Song song) => TasteEngine.instance
+      .frequencyStatusFor(song, contextEvents: _contextEvents);
 
   List<Song> get likedSongs =>
       _songs.where((s) => !s.isRemoved && s.isLiked).toList();
@@ -85,10 +100,9 @@ class AppController extends ChangeNotifier {
       _songs.where((s) => !s.isRemoved && s.isDownloaded).toList();
 
   List<Song> get newlyAddedSongs {
-    final added = _songs
-        .where((s) => !s.isRemoved && (s.isCustom || s.isNew))
-        .toList()
-      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    final added =
+        _songs.where((s) => !s.isRemoved && (s.isCustom || s.isNew)).toList()
+          ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return added.take(20).toList();
   }
 
@@ -103,10 +117,16 @@ class AppController extends ChangeNotifier {
     final seen = <String>{};
     final stack = <Song>[];
 
-    void addShuffled(List<Song> source, int maxTake, {bool allowCapped = false}) {
+    void addShuffled(
+      List<Song> source,
+      int maxTake, {
+      bool allowCapped = false,
+    }) {
       final copy = List<Song>.from(source)..shuffle(_random);
       // Prefer lower-frequency tracks (<= 2 plays) so overplayed tracks cool down.
-      copy.sort((a, b) => (a.playCount > 2 ? 1 : 0).compareTo(b.playCount > 2 ? 1 : 0));
+      copy.sort(
+        (a, b) => (a.playCount > 2 ? 1 : 0).compareTo(b.playCount > 2 ? 1 : 0),
+      );
       var taken = 0;
       for (final s in copy) {
         if (stack.length >= 18 || taken >= maxTake) return;
@@ -128,11 +148,12 @@ class AppController extends ChangeNotifier {
       }
     }
 
-    final unplayed =
-        _songs.where((s) => !s.isRemoved && s.playCount == 0).toList();
-    final timePicks =
-        _timeOfDayRecommendations.map((r) => r.song).toList();
-    addShuffled(timePicks, 6);
+    final unplayed = _songs
+        .where((s) => !s.isRemoved && s.playCount == 0)
+        .toList();
+    final timePicks = _timeOfDayRecommendations.map((r) => r.song).toList();
+    addShuffled(_recommendedLibrary.map((item) => item.song).toList(), 15);
+    addShuffled(timePicks, 3);
     addShuffled(newlyAddedSongs, 5);
     addShuffled(unplayed, 5);
     addShuffled(likedSongs, 4);
@@ -146,17 +167,14 @@ class AppController extends ChangeNotifier {
   }
 
   List<Song> get recentlyPlayed {
-    final played = _songs
-        .where((s) => !s.isRemoved && s.lastPlayedAt != null)
-        .toList()
-      ..sort((a, b) => b.lastPlayedAt!.compareTo(a.lastPlayedAt!));
+    final played =
+        _songs.where((s) => !s.isRemoved && s.lastPlayedAt != null).toList()
+          ..sort((a, b) => b.lastPlayedAt!.compareTo(a.lastPlayedAt!));
     return played.take(12).toList();
   }
 
   List<Song> get mostPlayed {
-    final played = _songs
-        .where((s) => !s.isRemoved && s.playCount > 0)
-        .toList()
+    final played = _songs.where((s) => !s.isRemoved && s.playCount > 0).toList()
       ..sort((a, b) => b.playCount.compareTo(a.playCount));
     return played.take(15).toList();
   }
@@ -182,8 +200,9 @@ class AppController extends ChangeNotifier {
 
       await _reloadFromDb();
       if (_songs.isEmpty) {
-        final rawJson =
-            await rootBundle.loadString('assets/categorized_songs.json');
+        final rawJson = await rootBundle.loadString(
+          'assets/categorized_songs.json',
+        );
         await db.seedFromAssetJson(rawJson);
         await _reloadFromDb();
       }
@@ -195,11 +214,21 @@ class AppController extends ChangeNotifier {
     // Auto-start the walk-in stack if nothing is currently playing.
     audioHandler.currentSongNotifier.addListener(_onCurrentSongChanged);
     audioHandler.historyRevision.addListener(_onHistoryChanged);
+    audioHandler.recommendedQueue = () =>
+        _recommendedLibrary.map((r) => r.song).toList();
     final stack = walkInStackSongs;
     if (audioHandler.currentSongNotifier.value == null && stack.isNotEmpty) {
-      unawaited(audioHandler.playQueue(stack, startIndex: 0, shuffle: false));
+      unawaited(
+        audioHandler.playQueue(
+          stack,
+          startIndex: 0,
+          shuffle: false,
+          automatic: true,
+        ),
+      );
     }
 
+    unawaited(sleepTimer.init());
     unawaited(refreshDiscovery());
     unawaited(syncNow());
   }
@@ -216,8 +245,11 @@ class AppController extends ChangeNotifier {
 
   void _recomputeRecommendations() {
     final currentSong = audioHandler.currentSongNotifier.value;
-    final profile =
-        TasteEngine.instance.buildProfile(_songs, currentSong: currentSong);
+    final profile = TasteEngine.instance.buildProfile(
+      _songs,
+      currentSong: currentSong,
+      contextEvents: _contextEvents,
+    );
     _topArtists = profile.topArtists;
     _topGenres = profile.topGenres;
     _recommendedLibrary = TasteEngine.instance.recommendFromLibrary(
@@ -290,8 +322,9 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> playSong(Song song, {List<Song>? queue}) async {
-    final targetQueue =
-        (queue != null && queue.isNotEmpty) ? queue : <Song>[song];
+    final targetQueue = (queue != null && queue.isNotEmpty)
+        ? queue
+        : <Song>[song];
     await db.insertSongIfMissing(song);
     await audioHandler.playSong(song, contextQueue: targetQueue);
   }
@@ -336,8 +369,10 @@ class AppController extends ChangeNotifier {
     await db.toggleLike(song.songKey, newLiked);
     await _reloadFromDb();
     if (audioHandler.currentSongNotifier.value?.songKey == song.songKey) {
-      audioHandler.currentSongNotifier.value =
-          audioHandler.currentSongNotifier.value!.copyWith(isLiked: newLiked);
+      audioHandler.currentSongNotifier.value = audioHandler
+          .currentSongNotifier
+          .value!
+          .copyWith(isLiked: newLiked);
     }
     notifyListeners();
     unawaited(refreshDiscovery());
@@ -346,8 +381,9 @@ class AppController extends ChangeNotifier {
   Future<void> removeSong(Song song) async {
     await db.markRemoved(song.songKey, true);
     _songs = _songs.where((s) => s.songKey != song.songKey).toList();
-    _sessionWalkInStack =
-        _sessionWalkInStack.where((s) => s.songKey != song.songKey).toList();
+    _sessionWalkInStack = _sessionWalkInStack
+        .where((s) => s.songKey != song.songKey)
+        .toList();
 
     final isPlayingRemoved =
         audioHandler.currentSongNotifier.value?.songKey == song.songKey;
@@ -379,14 +415,14 @@ class AppController extends ChangeNotifier {
   }
 
   String _inferCategoryForTrack(JioSaavnTrack track) {
-    final primaryArtist =
-        track.artist.split(',').first.trim().toLowerCase();
+    final primaryArtist = track.artist.split(',').first.trim().toLowerCase();
     if (primaryArtist.isNotEmpty && primaryArtist != 'unknown artist') {
-      final match = _songs.where(
-        (s) =>
-            !s.isRemoved &&
-            s.artist.toLowerCase().contains(primaryArtist),
-      ).firstOrNull;
+      final match = _songs
+          .where(
+            (s) =>
+                !s.isRemoved && s.artist.toLowerCase().contains(primaryArtist),
+          )
+          .firstOrNull;
       if (match != null) return match.category;
     }
     final temp = track.toSong('Happy');
@@ -412,9 +448,7 @@ class AppController extends ChangeNotifier {
       contextEvents: _contextEvents,
       limit: limit,
     );
-    final result = <Song>[
-      for (final rec in ranked) rec.song,
-    ];
+    final result = <Song>[for (final rec in ranked) rec.song];
     final seenKeys = <String>{seed.songKey, ...result.map((s) => s.songKey)};
 
     if (result.length < limit) {
@@ -547,7 +581,9 @@ class AppController extends ChangeNotifier {
       );
 
       try {
-        final resolved = await JioSaavnService.instance.resolveTrackForSong(song);
+        final resolved = await JioSaavnService.instance.resolveTrackForSong(
+          song,
+        );
         if (resolved != null) {
           song = song.copyWith(
             streamUrl: resolved.bestUrlForQuality(quality),
@@ -627,7 +663,9 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     audioHandler.currentSongNotifier.removeListener(_onCurrentSongChanged);
+    audioHandler.recommendedQueue = null;
     audioHandler.historyRevision.removeListener(_onHistoryChanged);
+    sleepTimer.dispose();
     themeNotifier.dispose();
     super.dispose();
   }

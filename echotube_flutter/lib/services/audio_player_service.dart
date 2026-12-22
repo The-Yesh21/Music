@@ -44,6 +44,10 @@ class EchoTubeAudioHandler extends BaseAudioHandler
   int _loadGeneration = 0;
   int _autoSkipCount = 0;
   bool _telemetryFlushedForCurrentSong = false;
+  List<Song> Function()? recommendedQueue;
+  bool _adaptiveQueue = false;
+  bool _automatic = false;
+  bool _manualReplay = false;
   final Stopwatch _listeningTime = Stopwatch();
   bool _sourceReadyForTelemetry = false;
   final Set<String> _preResolvingKeys = <String>{};
@@ -72,11 +76,8 @@ class EchoTubeAudioHandler extends BaseAudioHandler
   late final StreamSubscription<PlayerState> _playerStateSub;
   late final StreamSubscription<Duration?> _durationSub;
 
-  EchoTubeAudioHandler(
-    this.db,
-    this.jiosaavn, {
-    AudioDspService? dspService,
-  }) : dsp = dspService ?? AudioDspService.instance {
+  EchoTubeAudioHandler(this.db, this.jiosaavn, {AudioDspService? dspService})
+    : dsp = dspService ?? AudioDspService.instance {
     _player = AudioPlayer(
       androidApplyAudioAttributes: true,
       audioPipeline: dsp.createPipeline(),
@@ -114,10 +115,12 @@ class EchoTubeAudioHandler extends BaseAudioHandler
   Future<void> playQueue(
     List<Song> songs, {
     int startIndex = 0,
+    bool automatic = false,
     bool shuffle = false,
   }) async {
     if (songs.isEmpty) return;
 
+    _adaptiveQueue = automatic;
     _originalQueue = List<Song>.unmodifiable(songs);
     isShuffleNotifier.value = shuffle;
 
@@ -137,12 +140,16 @@ class EchoTubeAudioHandler extends BaseAudioHandler
 
     final current = currentSongNotifier.value;
     if (current != null) {
-      _flushListenTelemetry(completed: false, isErrorSkip: false);
+      _flushListenTelemetry(
+        completed: false,
+        isErrorSkip: false,
+        skipped: _player.playing,
+      );
     }
 
     _setQueue(activeQueue);
     _autoSkipCount = 0;
-    await _loadAndPlayAtIndex(targetIndex);
+    await _loadAndPlayAtIndex(targetIndex, automatic: automatic);
   }
 
   Future<void> playSong(Song song, {List<Song>? contextQueue}) async {
@@ -158,10 +165,15 @@ class EchoTubeAudioHandler extends BaseAudioHandler
       }
     }
 
-    final existingIdx =
-        queueNotifier.value.indexWhere((s) => s.songKey == song.songKey);
+    final existingIdx = queueNotifier.value.indexWhere(
+      (s) => s.songKey == song.songKey,
+    );
     if (existingIdx >= 0) {
-      _flushListenTelemetry(completed: false, isErrorSkip: false);
+      _flushListenTelemetry(
+        completed: false,
+        isErrorSkip: false,
+        skipped: _player.playing,
+      );
       _autoSkipCount = 0;
       await _loadAndPlayAtIndex(existingIdx);
       return;
@@ -204,8 +216,11 @@ class EchoTubeAudioHandler extends BaseAudioHandler
             : current.imageUrl,
       );
       _updateSongInQueue(updated);
-      await db.updateStreamAndImage(updated.songKey,
-          streamUrl: updated.streamUrl, imageUrl: updated.imageUrl);
+      await db.updateStreamAndImage(
+        updated.songKey,
+        streamUrl: updated.streamUrl,
+        imageUrl: updated.imageUrl,
+      );
 
       await _player.setAudioSource(
         AudioSource.uri(Uri.parse(url)),
@@ -229,10 +244,11 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     if (_originalQueue.isEmpty) return;
 
     if (nextShuffle) {
-      final rest = _originalQueue
-          .where((s) => current == null || s.songKey != current.songKey)
-          .toList()
-        ..shuffle(_random);
+      final rest =
+          _originalQueue
+              .where((s) => current == null || s.songKey != current.songKey)
+              .toList()
+            ..shuffle(_random);
       final nextQueue = current != null ? <Song>[current, ...rest] : rest;
       _setQueue(nextQueue);
       _currentIndex = current != null ? 0 : -1;
@@ -251,10 +267,81 @@ class EchoTubeAudioHandler extends BaseAudioHandler
   }
 
   @override
-  Future<void> play() => _player.play();
+  Future<void> play() async {
+    await _restoreVolumeIfNeeded();
+    return _player.play();
+  }
 
   @override
-  Future<void> pause() => _player.pause();
+  Future<void> pause() {
+    _fadeGeneration++;
+    return _player.pause();
+  }
+
+  int _fadeGeneration = 0;
+  bool _volumeDimmed = false;
+
+  Future<void> _restoreVolumeIfNeeded() async {
+    if (!_volumeDimmed) return;
+    _volumeDimmed = false;
+    try {
+      await _player.setVolume(1.0);
+    } catch (_) {
+      // Player may be disposing.
+    }
+  }
+
+  /// Smoothly lowers playback volume over [duration] and pauses once finished.
+  /// Returns `true` if playback was paused by the fade, or `false` if cancelled
+  /// (for example because the user woke the phone or stopped playback manually).
+  Future<bool> fadeOutAndPause({
+    Duration duration = const Duration(seconds: 20),
+    bool Function()? shouldCancel,
+    int steps = 20,
+  }) async {
+    if (!_player.playing) return false;
+    final gen = ++_fadeGeneration;
+    _volumeDimmed = true;
+    final safeSteps = steps < 1 ? 1 : steps;
+    final stepDelay = Duration(
+      milliseconds: (duration.inMilliseconds / safeSteps).round().clamp(
+        1,
+        2000,
+      ),
+    );
+
+    try {
+      for (var i = 1; i <= safeSteps; i++) {
+        if (gen != _fadeGeneration ||
+            !_player.playing ||
+            (shouldCancel?.call() ?? false)) {
+          await _restoreVolumeIfNeeded();
+          return false;
+        }
+        final nextVolume = (1.0 - (i / safeSteps)).clamp(0.0, 1.0);
+        await _player.setVolume(nextVolume);
+        await Future<void>.delayed(stepDelay);
+      }
+
+      if (gen != _fadeGeneration || (shouldCancel?.call() ?? false)) {
+        await _restoreVolumeIfNeeded();
+        return false;
+      }
+
+      await _player.pause();
+      await _restoreVolumeIfNeeded();
+      _broadcastPlaybackState();
+      return true;
+    } catch (_) {
+      await _restoreVolumeIfNeeded();
+      return false;
+    }
+  }
+
+  void cancelFadeOut() {
+    _fadeGeneration++;
+    unawaited(_restoreVolumeIfNeeded());
+  }
 
   @override
   Future<void> seek(Duration position) => _player.seek(position);
@@ -265,12 +352,33 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     if (q.isEmpty) return;
 
     if (!fromAutoplay) {
-      _flushListenTelemetry(completed: false, isErrorSkip: false);
+      _flushListenTelemetry(
+        completed: false,
+        isErrorSkip: false,
+        skipped: _player.playing,
+      );
       final nextIndex = (_currentIndex + 1) % q.length;
       await _loadAndPlayAtIndex(nextIndex);
       return;
     }
 
+    // Refresh only the app-generated queue. Explicit playlists retain their order.
+    if (_adaptiveQueue &&
+        !isShuffleNotifier.value &&
+        _currentIndex == q.length - 1) {
+      final next = recommendedQueue
+          ?.call()
+          .where(
+            (song) =>
+                song.songKey != currentSongNotifier.value?.songKey &&
+                sessionPlaysFor(song.songKey) < TasteEngine.maxRepeatsPerWindow,
+          )
+          .toList();
+      if (next != null && next.isNotEmpty) {
+        await playQueue(next, automatic: true);
+        return;
+      }
+    }
     final nextIndex = pickNextUncappedIndex(
       queue: q,
       currentIndex: _currentIndex,
@@ -284,7 +392,7 @@ class EchoTubeAudioHandler extends BaseAudioHandler
       _broadcastPlaybackState();
       return;
     }
-    await _loadAndPlayAtIndex(nextIndex);
+    await _loadAndPlayAtIndex(nextIndex, automatic: true);
   }
 
   @override
@@ -293,21 +401,29 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     if (q.isEmpty) return;
 
     if (_player.position > const Duration(seconds: 3)) {
+      _manualReplay = true;
+      _automatic = false;
       await _player.seek(Duration.zero);
       return;
     }
 
-    _flushListenTelemetry(completed: false, isErrorSkip: false);
+    _flushListenTelemetry(
+      completed: false,
+      isErrorSkip: false,
+      skipped: _player.playing,
+    );
     final prevIndex = (_currentIndex - 1 + q.length) % q.length;
     await _loadAndPlayAtIndex(prevIndex);
   }
 
   @override
   Future<void> stop() async {
+    _fadeGeneration++;
     _loadGeneration++;
     isResolvingNotifier.value = false;
-    _flushListenTelemetry(completed: false, isErrorSkip: false);
+    _flushListenTelemetry(completed: false, isErrorSkip: false, skipped: false);
     await _player.stop();
+    await _restoreVolumeIfNeeded();
     _broadcastPlaybackState();
     await super.stop();
   }
@@ -342,6 +458,7 @@ class EchoTubeAudioHandler extends BaseAudioHandler
   void _flushListenTelemetry({
     required bool completed,
     required bool isErrorSkip,
+    bool skipped = false,
   }) {
     if (_telemetryFlushedForCurrentSong) return;
     _telemetryFlushedForCurrentSong = true;
@@ -354,39 +471,43 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     final listenedMs = _listeningTime.elapsedMilliseconds;
     if (listenedMs < 500 && !completed) return;
 
-    // Skips under 30s apply negative recommendation weight.
-    final isEarlySkip = !completed && listenedMs >= 500 && listenedMs < 30000;
-    final isFullPlay = completed || listenedMs >= 30000;
+    final durationMs = _player.duration?.inMilliseconds ?? 0;
+    final score = TasteEngine.listenScore(
+      listenedMs: listenedMs,
+      durationMs: durationMs,
+      skipped: skipped,
+      automatic: _automatic,
+      replay: _manualReplay,
+    );
+    final isEarlySkip = score < 0;
+    final isFullPlay = durationMs > 0
+        ? listenedMs >= durationMs * .8
+        : completed;
     final now = DateTime.now();
-    final nowMs = now.millisecondsSinceEpoch;
-    final wasRepeat = (current.playCount >= 1 &&
-            current.lastPlayedAt != null &&
-            (nowMs - current.lastPlayedAt!) <= 86400000) ||
-        current.playCount >= 2;
-    final phase = TasteEngine.instance.currentDayPhase(now: now);
-
+    final event = ListeningContextEvent(
+      songKey: current.songKey,
+      dayPhase: TasteEngine.instance.currentDayPhase(now: now).name,
+      hourOfDay: now.hour,
+      listenedMs: listenedMs,
+      durationMs: durationMs,
+      automatic: _automatic,
+      preference: score,
+      wasEarlySkip: isEarlySkip,
+      wasRepeat: _manualReplay,
+      playedAt: now.millisecondsSinceEpoch,
+    );
     unawaited(
-      Future.wait<void>([
-        db.recordListenOutcome(
-          current.songKey,
-          listenedMs: listenedMs,
-          isEarlySkip: isEarlySkip,
-          isFullPlay: isFullPlay,
-        ),
-        db.recordContextEvent(
-          ListeningContextEvent(
-            songKey: current.songKey,
-            dayPhase: phase.name,
-            hourOfDay: now.hour,
+      db
+          .recordListenOutcome(
+            current.songKey,
             listenedMs: listenedMs,
-            wasEarlySkip: isEarlySkip,
-            wasRepeat: wasRepeat,
-            playedAt: nowMs,
-          ),
-        ),
-      ]).then<void>((_) {
-        historyRevision.value++;
-      }),
+            isEarlySkip: isEarlySkip,
+            isFullPlay: isFullPlay,
+            event: event,
+          )
+          .then((_) {
+            historyRevision.value++;
+          }),
     );
 
     final updated = current.copyWith(
@@ -397,7 +518,7 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     _updateSongInQueue(updated);
   }
 
-  Future<void> _loadAndPlayAtIndex(int index) async {
+  Future<void> _loadAndPlayAtIndex(int index, {bool automatic = false}) async {
     final q = queueNotifier.value;
     if (index < 0 || index >= q.length) return;
 
@@ -410,6 +531,9 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     isResolvingNotifier.value = false;
     _currentIndex = index;
     var song = q[index];
+    _automatic = automatic;
+    _manualReplay =
+        !automatic && currentSongNotifier.value?.songKey == song.songKey;
     currentSongNotifier.value = song;
     errorNotifier.value = null;
     mediaItem.add(_toMediaItem(song));
@@ -423,11 +547,14 @@ class EchoTubeAudioHandler extends BaseAudioHandler
         await _player.setAudioSource(AudioSource.file(localPath));
       } else {
         var streamUrl = song.streamUrl;
-        final isPeacefulOrDrive = song.songKey.startsWith('essential_classics::') ||
+        final isPeacefulOrDrive =
+            song.songKey.startsWith('essential_classics::') ||
             song.songKey.startsWith('gdrive::');
-        final hasDriveStream = (streamUrl ?? '')
-            .contains('googleapis.com/drive/v3/files/');
-        final needs320Upgrade = !hasDriveStream &&
+        final hasDriveStream = (streamUrl ?? '').contains(
+          'googleapis.com/drive/v3/files/',
+        );
+        final needs320Upgrade =
+            !hasDriveStream &&
             !isPeacefulOrDrive &&
             qualityNotifier.value == AudioQuality.high &&
             JioSaavnService.isLowerBitrateStreamUrl(streamUrl);
@@ -440,8 +567,8 @@ class EchoTubeAudioHandler extends BaseAudioHandler
                     qualityNotifier.value != AudioQuality.high))) {
           isResolvingNotifier.value = true;
           if (isPeacefulOrDrive) {
-            final driveUrl =
-                await GoogleDriveAudioService.instance.resolveStreamUrlForSong(song);
+            final driveUrl = await GoogleDriveAudioService.instance
+                .resolveStreamUrlForSong(song);
             if (generation != _loadGeneration) return;
             if (driveUrl != null && driveUrl.isNotEmpty) {
               streamUrl = driveUrl;
@@ -463,15 +590,18 @@ class EchoTubeAudioHandler extends BaseAudioHandler
               streamUrl = resolvedUrl;
               final resolvedImage =
                   (song.imageUrl == null || song.imageUrl!.isEmpty)
-                      ? track?.imageUrl
-                      : song.imageUrl;
+                  ? track?.imageUrl
+                  : song.imageUrl;
               song = song.copyWith(
                 streamUrl: streamUrl,
                 imageUrl: resolvedImage,
               );
               _updateSongInQueue(song);
-              await db.updateStreamAndImage(song.songKey,
-                  streamUrl: song.streamUrl, imageUrl: song.imageUrl);
+              await db.updateStreamAndImage(
+                song.songKey,
+                streamUrl: song.streamUrl,
+                imageUrl: song.imageUrl,
+              );
             }
           }
           isResolvingNotifier.value = false;
@@ -484,8 +614,8 @@ class EchoTubeAudioHandler extends BaseAudioHandler
         if (generation != _loadGeneration) return;
         final sourceTimeout =
             streamUrl.contains('googleapis.com/drive/v3/files/')
-                ? const Duration(seconds: 30)
-                : const Duration(seconds: 15);
+            ? const Duration(seconds: 30)
+            : const Duration(seconds: 15);
         await _player
             .setAudioSource(AudioSource.uri(Uri.parse(streamUrl)))
             .timeout(sourceTimeout);
@@ -524,7 +654,7 @@ class EchoTubeAudioHandler extends BaseAudioHandler
       if (_autoSkipCount <= _maxAutoSkipFailures && q.length > 1) {
         _flushListenTelemetry(completed: false, isErrorSkip: true);
         final nextIndex = (_currentIndex + 1) % q.length;
-        await _loadAndPlayAtIndex(nextIndex);
+        await _loadAndPlayAtIndex(nextIndex, automatic: true);
       } else {
         errorNotifier.value = 'Playback failed: $e';
         _broadcastPlaybackState();
@@ -549,45 +679,54 @@ class EchoTubeAudioHandler extends BaseAudioHandler
       _preResolvingKeys.add(candidate.songKey);
       final isPeacefulOrDrive =
           candidate.songKey.startsWith('essential_classics::') ||
-              candidate.songKey.startsWith('gdrive::');
+          candidate.songKey.startsWith('gdrive::');
       unawaited(
         Future<void>(() async {
-          if (isPeacefulOrDrive) {
-            final driveUrl = await GoogleDriveAudioService.instance
-                .resolveStreamUrlForSong(candidate);
-            if (driveUrl != null && driveUrl.isNotEmpty) {
-              final updated = candidate.copyWith(streamUrl: driveUrl);
-              _updateSongInQueue(updated);
-              await db.updateStreamAndImage(updated.songKey,
-                  streamUrl: updated.streamUrl, imageUrl: updated.imageUrl);
-              return;
-            }
-          }
-          final track = await jiosaavn.resolveTrackForSong(candidate);
-          if (track == null) return;
-          final url = track.bestUrlForQuality(qualityNotifier.value);
-          final image = (candidate.imageUrl == null ||
-                  candidate.imageUrl!.isEmpty)
-              ? track.imageUrl
-              : candidate.imageUrl;
-          if ((url != null && url.isNotEmpty) ||
-              (image != null && image.isNotEmpty)) {
-            final updated = candidate.copyWith(
-              streamUrl: (candidate.streamUrl == null ||
-                      candidate.streamUrl!.isEmpty)
-                  ? url
-                  : candidate.streamUrl,
-              imageUrl: image,
-            );
-            _updateSongInQueue(updated);
-            await db.updateStreamAndImage(updated.songKey,
-                streamUrl: updated.streamUrl, imageUrl: updated.imageUrl);
-          }
-        }).catchError((_) {
-          // Ignore background pre-resolution failures.
-        }).whenComplete(() {
-          _preResolvingKeys.remove(candidate.songKey);
-        }),
+              if (isPeacefulOrDrive) {
+                final driveUrl = await GoogleDriveAudioService.instance
+                    .resolveStreamUrlForSong(candidate);
+                if (driveUrl != null && driveUrl.isNotEmpty) {
+                  final updated = candidate.copyWith(streamUrl: driveUrl);
+                  _updateSongInQueue(updated);
+                  await db.updateStreamAndImage(
+                    updated.songKey,
+                    streamUrl: updated.streamUrl,
+                    imageUrl: updated.imageUrl,
+                  );
+                  return;
+                }
+              }
+              final track = await jiosaavn.resolveTrackForSong(candidate);
+              if (track == null) return;
+              final url = track.bestUrlForQuality(qualityNotifier.value);
+              final image =
+                  (candidate.imageUrl == null || candidate.imageUrl!.isEmpty)
+                  ? track.imageUrl
+                  : candidate.imageUrl;
+              if ((url != null && url.isNotEmpty) ||
+                  (image != null && image.isNotEmpty)) {
+                final updated = candidate.copyWith(
+                  streamUrl:
+                      (candidate.streamUrl == null ||
+                          candidate.streamUrl!.isEmpty)
+                      ? url
+                      : candidate.streamUrl,
+                  imageUrl: image,
+                );
+                _updateSongInQueue(updated);
+                await db.updateStreamAndImage(
+                  updated.songKey,
+                  streamUrl: updated.streamUrl,
+                  imageUrl: updated.imageUrl,
+                );
+              }
+            })
+            .catchError((_) {
+              // Ignore background pre-resolution failures.
+            })
+            .whenComplete(() {
+              _preResolvingKeys.remove(candidate.songKey);
+            }),
       );
     }
   }
@@ -610,8 +749,9 @@ class EchoTubeAudioHandler extends BaseAudioHandler
       currentSongNotifier.value = updated;
       mediaItem.add(_toMediaItem(updated, duration: _player.duration));
     }
-    final origIdx =
-        _originalQueue.indexWhere((s) => s.songKey == updated.songKey);
+    final origIdx = _originalQueue.indexWhere(
+      (s) => s.songKey == updated.songKey,
+    );
     if (origIdx >= 0) {
       final origCopy = List<Song>.from(_originalQueue);
       origCopy[origIdx] = updated;

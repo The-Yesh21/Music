@@ -86,6 +86,32 @@ void main() {
       await db.close();
     });
 
+    test('measured outcomes survive storage and decay with age', () async {
+      const song = Song(
+        songKey: 'nocturne::piano', title: 'Nocturne', artist: 'Piano',
+        mood: 'Calm', genre: 'Classical', category: 'Happy', createdAt: 1,
+      );
+      await helper.insertSongIfMissing(song);
+      final now = DateTime(2026, 12, 7, 23);
+      final event = ListeningContextEvent(
+        songKey: song.songKey, dayPhase: 'night', hourOfDay: 23,
+        listenedMs: 180000, durationMs: 200000, preference: 3.25,
+        automatic: true, wasEarlySkip: false, wasRepeat: false,
+        playedAt: now.millisecondsSinceEpoch,
+      );
+      await helper.recordListenOutcome(song.songKey, listenedMs: event.listenedMs,
+          isEarlySkip: false, isFullPlay: true, event: event);
+      final events = await helper.getRecentContextEvents();
+      expect(events.single.durationMs, 200000);
+      expect(events.single.automatic, isTrue);
+      expect((await helper.getAllSongs()).single.fullPlayCount, 1);
+      double affinity(int days) => TasteEngine.instance.buildProfile(
+        [song], contextEvents: events, now: now.add(Duration(days: days)),
+      ).artistScores['piano']!;
+      expect(affinity(0), 3.25);
+      expect(affinity(14), 1.625);
+    });
+
     test('records play_events and ranks repeats above <30s skips', () async {
       const repeatSong = Song(
         songKey: 'late night::chill artist',

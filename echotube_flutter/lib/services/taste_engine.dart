@@ -236,16 +236,13 @@ class TasteEngine {
     final String scienceNote;
     if (isCapped) {
       tierLabel = 'Cooling Down (Max 2/day)';
-      scienceNote =
-          'Frequency cap active: after 2 plays, dopamine prediction error drops toward zero and hedonic adaptation causes earworm fatigue. Spacing keeps this track fresh.';
+      scienceNote = 'Frequency cap active: after 2 plays, dopamine prediction error drops toward zero and hedonic adaptation causes earworm fatigue. Spacing keeps this track fresh.';
     } else if (song.playCount == 0) {
       tierLabel = 'Unplayed • Fresh';
-      scienceNote =
-          'Berlyne Inverted-U ascent: zero habituation gives maximum novelty reward and crisp auditory attention.';
+      scienceNote = 'Berlyne Inverted-U ascent: zero habituation gives maximum novelty reward and crisp auditory attention.';
     } else if (song.playCount <= maxRepeatsPerWindow) {
       tierLabel = 'Sweet Spot (${song.playCount} plays)';
-      scienceNote =
-          'Berlyne Inverted-U peak (1–2 plays): optimal familiarity + prediction error balance without neural fatigue.';
+      scienceNote = 'Berlyne Inverted-U peak (1–2 plays): optimal familiarity + prediction error balance without neural fatigue.';
     } else {
       tierLabel = 'High Frequency (${song.playCount} plays)';
       scienceNote =
@@ -302,9 +299,7 @@ class TasteEngine {
   }) {
     if (events.isEmpty) return ContextTasteSummary.empty;
 
-    final songByKey = <String, Song>{
-      for (final s in library) s.songKey: s,
-    };
+    final songByKey = <String, Song>{for (final s in library) s.songKey: s};
     final nowMs = (now ?? DateTime.now()).millisecondsSinceEpoch;
     const weekMs = 7 * 86400000;
 
@@ -320,11 +315,13 @@ class TasteEngine {
         orElse: () => dayPhaseForHour(ev.hourOfDay),
       );
       final song = songByKey[ev.songKey];
-      final recencyDecay =
-          (nowMs - ev.playedAt) <= weekMs ? 1.0 : 0.65;
+      final recencyDecay = (nowMs - ev.playedAt) <= weekMs ? 1.0 : 0.65;
 
       var delta = 0.0;
-      if (ev.wasEarlySkip) {
+      if (ev.preference != null) {
+        final days = (nowMs - ev.playedAt).clamp(0, 365 * _dayMs) / _dayMs;
+        delta = ev.preference! / (1 + days / 14);
+      } else if (ev.wasEarlySkip) {
         // Skipped < 30s applies a clear negative signal in that context.
         delta -= 4.5 * recencyDecay;
       } else {
@@ -338,7 +335,10 @@ class TasteEngine {
       songContextScores[ev.songKey] =
           (songContextScores[ev.songKey] ?? 0) + delta;
 
-      final pSongs = phaseSongScores.putIfAbsent(phase, () => <String, double>{});
+      final pSongs = phaseSongScores.putIfAbsent(
+        phase,
+        () => <String, double>{},
+      );
       pSongs[ev.songKey] = (pSongs[ev.songKey] ?? 0) + delta;
 
       if (song != null) {
@@ -349,8 +349,10 @@ class TasteEngine {
         final emotion = classifyEmotion(song);
         pEmotions[emotion] = (pEmotions[emotion] ?? 0) + delta;
 
-        final pArtists =
-            phaseArtistScores.putIfAbsent(phase, () => <String, double>{});
+        final pArtists = phaseArtistScores.putIfAbsent(
+          phase,
+          () => <String, double>{},
+        );
         for (final raw in song.artist.split(',')) {
           final trimmed = raw.trim();
           final lower = trimmed.toLowerCase();
@@ -380,8 +382,35 @@ class TasteEngine {
     );
   }
 
+  static double listenScore({
+    required int listenedMs,
+    required int durationMs,
+    required bool skipped,
+    bool automatic = false,
+    bool replay = false,
+  }) {
+    if (listenedMs < 500) return 0;
+    // Ten minutes of active listening is strong evidence for a long mix.
+    final window = durationMs > 0 ? durationMs.clamp(1, 750000) : 240000;
+    final fraction = listenedMs / window;
+    double score;
+    if (fraction >= .8) {
+      score = 5;
+    } else if (skipped && listenedMs < 10000) {
+      score = -5;
+    } else if (fraction < .25) {
+      score = skipped ? -2 : 0;
+    } else {
+      score = fraction < .5 ? 1 : 3;
+    }
+    if (score > 0 && replay && !automatic) score += 6;
+    return automatic && score > 0 ? score * .65 : score;
+  }
+
   TasteProfile buildProfile(
     List<Song> library, {
+    List<ListeningContextEvent> contextEvents = const [],
+    DateTime? now,
     Song? currentSong,
   }) {
     final artistScores = <String, double>{};
@@ -391,7 +420,12 @@ class TasteEngine {
     final genreDisplay = <String, String>{};
     final moodScores = <String, double>{};
 
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final nowMs = (now ?? DateTime.now()).millisecondsSinceEpoch;
+    final outcomes = buildContextSummary(
+      library,
+      contextEvents,
+      now: now,
+    ).songContextScores;
     const dayMs = 86400000;
 
     void addWeight(Song song, double weight) {
@@ -423,8 +457,13 @@ class TasteEngine {
     for (final song in library) {
       if (song.isRemoved) continue;
       var w = 0.0;
-      if (song.isLiked) w += 4.0;
+      if (song.isLiked) w += 8.0;
       if (song.isCustom) w += 2.0;
+      final measured = outcomes[song.songKey];
+      if (measured != null) {
+        addWeight(song, w + measured.clamp(-10.0, 16.0));
+        continue;
+      }
       if (song.playCount > 0) {
         // Cap play-count influence at 2 so overplayed songs don't monopolize taste.
         w += (song.playCount.clamp(1, maxRepeatsPerWindow)) * 1.1;
@@ -453,14 +492,14 @@ class TasteEngine {
       addWeight(currentSong, 5.5);
     }
 
-    final sortedArtists = artistScores.entries.where((e) => e.value > 0).toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
+    final sortedArtists =
+        artistScores.entries.where((e) => e.value > 0).toList()
+          ..sort((a, b) => b.value.compareTo(a.value));
     final sortedGenres = genreScores.entries.where((e) => e.value > 0).toList()
       ..sort((a, b) => b.value.compareTo(a.value));
-    final sortedCategories = categoryScores.entries
-        .where((e) => e.value > 0)
-        .toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
+    final sortedCategories =
+        categoryScores.entries.where((e) => e.value > 0).toList()
+          ..sort((a, b) => b.value.compareTo(a.value));
 
     return TasteProfile(
       artistScores: artistScores,
@@ -492,7 +531,13 @@ class TasteEngine {
     int limit = 15,
   }) {
     final profile =
-        tasteProfile ?? buildProfile(library, currentSong: currentSong);
+        tasteProfile ??
+        buildProfile(
+          library,
+          currentSong: currentSong,
+          contextEvents: contextEvents,
+          now: now,
+        );
     final phase = currentDayPhase(now: now);
     final contextSummary = buildContextSummary(
       library,
@@ -506,10 +551,10 @@ class TasteEngine {
 
     final currentArtists = currentSong != null
         ? currentSong.artist
-            .split(',')
-            .map((a) => a.trim().toLowerCase())
-            .where((a) => a.isNotEmpty)
-            .toSet()
+              .split(',')
+              .map((a) => a.trim().toLowerCase())
+              .where((a) => a.isNotEmpty)
+              .toSet()
         : <String>{};
     final currentGenres = currentSong != null
         ? _splitTokens(currentSong.genre).map((g) => g.toLowerCase()).toSet()
@@ -517,8 +562,9 @@ class TasteEngine {
     final currentMoods = currentSong != null
         ? _splitTokens(currentSong.mood).map((m) => m.toLowerCase()).toSet()
         : <String>{};
-    final currentEmotion =
-        currentSong != null ? classifyEmotion(currentSong) : null;
+    final currentEmotion = currentSong != null
+        ? classifyEmotion(currentSong)
+        : null;
 
     final nowMs = (now ?? DateTime.now()).millisecondsSinceEpoch;
     final scored = <RecommendedSong>[];
@@ -526,8 +572,11 @@ class TasteEngine {
     for (final song in library) {
       if (song.isRemoved) continue;
       if (currentSong != null && song.songKey == currentSong.songKey) continue;
-      if (song.earlySkipCount >= 2 ||
-          (song.earlySkipCount > song.fullPlayCount && !song.isLiked)) {
+      final recentScore = contextSummary.songContextScores[song.songKey];
+      if (!song.isLiked &&
+          (recentScore != null
+              ? recentScore <= -4
+              : song.earlySkipCount > song.fullPlayCount)) {
         continue;
       }
       final recent24h = _countRecent24hPlays(song, contextEvents, nowMs);
@@ -606,7 +655,7 @@ class TasteEngine {
         score += 1.5;
       }
 
-      if (song.earlySkipCount == 1 && !song.isLiked) {
+      if (recentScore == null && song.earlySkipCount == 1 && !song.isLiked) {
         score -= 12.0;
       }
       if (song.fullPlayCount > 0) {
@@ -621,7 +670,8 @@ class TasteEngine {
           RecommendedSong(
             song: song,
             score: score,
-            reason: reason ??
+            reason:
+                reason ??
                 (categoryAffinity > 0
                     ? 'More from your ${song.category} picks'
                     : 'Explore ${song.category} music'),
@@ -634,7 +684,30 @@ class TasteEngine {
       final byScore = b.score.compareTo(a.score);
       return byScore != 0 ? byScore : a.song.songKey.compareTo(b.song.songKey);
     });
-    return scored.take(limit).toList();
+    if (limit < 5 || scored.length <= limit) return scored.take(limit).toList();
+    final picks = scored.take((limit * .60).round()).toList();
+    final remaining = scored.skip(picks.length).toList();
+    final discovery = remaining
+        .where((r) => r.score > 0 && r.song.playCount == 0 && !r.song.isLiked)
+        .take((limit * .25).round())
+        .toList();
+    picks.addAll(discovery);
+    remaining.removeWhere(discovery.contains);
+    final artists = picks.map((r) => r.song.artist.toLowerCase()).toSet();
+    final explore = remaining.reversed
+        .where(
+          (r) =>
+              r.score > 0 &&
+              r.song.earlySkipCount == 0 &&
+              artists.add(r.song.artist.toLowerCase()),
+        )
+        .take((limit - picks.length).clamp(0, (limit * .15).round()))
+        .toList();
+    picks.addAll(explore);
+    picks.addAll(
+      remaining.where((r) => !explore.contains(r)).take(limit - picks.length),
+    );
+    return picks;
   }
 
   /// Queries JioSaavn using hybrid taste + real-time context ([DayPhase] &
@@ -649,7 +722,12 @@ class TasteEngine {
   }) async {
     final service = jiosaavn ?? JioSaavnService.instance;
     final visibleLibrary = allExistingSongs.where((s) => !s.isRemoved).toList();
-    final profile = buildProfile(visibleLibrary, currentSong: currentSong);
+    final profile = buildProfile(
+      visibleLibrary,
+      currentSong: currentSong,
+      contextEvents: contextEvents,
+      now: now,
+    );
     final phase = currentDayPhase(now: now);
     final contextSummary = buildContextSummary(
       visibleLibrary,
@@ -664,7 +742,10 @@ class TasteEngine {
       queries.add((
         query: '$artist ${_phaseMoodSeed(phase)}',
         reason: 'Picked for your ${phase.name} vibe • $artist',
-        category: _phaseDefaultCategory(phase, fallback: profile.dominantCategory),
+        category: _phaseDefaultCategory(
+          phase,
+          fallback: profile.dominantCategory,
+        ),
       ));
     }
 
@@ -759,12 +840,21 @@ class TasteEngine {
     final discovered = <DiscoveredRecommendation>[];
     final seenKeys = <String>{};
 
-    for (final q in queries.take(5)) {
+    // Put learned artists ahead of generic time-of-day seeds.
+    final personalized = queries
+        .where((q) => profile.topArtists.contains(q.query))
+        .toList();
+    final ordered = [
+      ...personalized,
+      ...queries.where((q) => !personalized.contains(q)),
+    ];
+    for (final q in ordered.take(5)) {
       if (discovered.length >= limit) break;
       try {
         final results = await service.searchSongs(q.query, limit: 10);
+        var accepted = 0;
         for (final track in results) {
-          if (discovered.length >= limit) break;
+          if (discovered.length >= limit || accepted >= 4) break;
           final key = Song.computeKey(track.title, track.artist);
           if (!seenKeys.add(key)) continue;
 
@@ -773,10 +863,14 @@ class TasteEngine {
             title: track.title,
             artist: track.artist,
           );
-          if (YouTubePlaylistService.isDuplicateTrack(ytLike, allExistingSongs)) {
+          if (YouTubePlaylistService.isDuplicateTrack(
+            ytLike,
+            allExistingSongs,
+          )) {
             continue;
           }
 
+          accepted++;
           discovered.add(
             DiscoveredRecommendation(
               track: track,
@@ -825,18 +919,20 @@ class TasteEngine {
     return raw
         .split(RegExp(r'[/,&]+'))
         .map((t) => t.trim())
-        .where((t) =>
-            t.isNotEmpty &&
-            t.toLowerCase() != 'custom' &&
-            t.toLowerCase() != 'discovered' &&
-            t.toLowerCase() != 'imported');
+        .where(
+          (t) =>
+              t.isNotEmpty &&
+              t.toLowerCase() != 'custom' &&
+              t.toLowerCase() != 'discovered' &&
+              t.toLowerCase() != 'imported',
+        );
   }
 
   /// Classifies a [song] into a fine-grained common emotion cluster based on
   /// its mood, genre, title, and category metadata.
   EmotionCluster classifyEmotion(Song song) {
-    final text =
-        '${song.mood} ${song.genre} ${song.title} ${song.category}'.toLowerCase();
+    final text = '${song.mood} ${song.genre} ${song.title} ${song.category}'
+        .toLowerCase();
 
     final scores = <EmotionCluster, int>{
       for (final c in EmotionCluster.values) c: 0,
@@ -851,24 +947,77 @@ class TasteEngine {
     }
 
     scoreKeywords(EmotionCluster.euphoria, const [
-      'party', 'dance', 'anthem', 'hype', 'club', 'edm', 'electronic',
-      'upbeat', 'flirtatious', 'energetic', 'enjoyment', 'banger', 'remix',
+      'party',
+      'dance',
+      'anthem',
+      'hype',
+      'club',
+      'edm',
+      'electronic',
+      'upbeat',
+      'flirtatious',
+      'energetic',
+      'enjoyment',
+      'banger',
+      'remix',
     ], 3);
     scoreKeywords(EmotionCluster.heartbreak, const [
-      'lonely', 'sad', 'melancholic', 'heartbreak', 'breakup', 'pain',
-      'alone', 'miss', 'cry', 'tears', 'indie rock', 'acoustic', 'sorrow',
+      'lonely',
+      'sad',
+      'melancholic',
+      'heartbreak',
+      'breakup',
+      'pain',
+      'alone',
+      'miss',
+      'cry',
+      'tears',
+      'indie rock',
+      'acoustic',
+      'sorrow',
     ], 3);
     scoreKeywords(EmotionCluster.warmth, const [
-      'romantic', 'love', 'soulful', 'nostalgic', 'bollywood', 'heart',
-      'affection', 'warm', 'memories', 'ishq', 'pyaar', 'tum', 'dil',
+      'romantic',
+      'love',
+      'soulful',
+      'nostalgic',
+      'bollywood',
+      'heart',
+      'affection',
+      'warm',
+      'memories',
+      'ishq',
+      'pyaar',
+      'tum',
+      'dil',
     ], 3);
     scoreKeywords(EmotionCluster.chill, const [
-      'chill', 'lofi', 'lo-fi', 'smooth', 'r&b', 'rnb', 'calm', 'sleep',
-      'unplugged', 'late night', 'ambient', 'slowed', 'reverb', 'soft',
+      'chill',
+      'lofi',
+      'lo-fi',
+      'smooth',
+      'r&b',
+      'rnb',
+      'calm',
+      'sleep',
+      'unplugged',
+      'late night',
+      'ambient',
+      'slowed',
+      'reverb',
+      'soft',
     ], 3);
     scoreKeywords(EmotionCluster.sunshine, const [
-      'happy', 'sunny', 'cheerful', 'joy', 'feel good', 'smile', 'bright',
-      'pop', 'good vibes', 'refreshing',
+      'happy',
+      'sunny',
+      'cheerful',
+      'joy',
+      'feel good',
+      'smile',
+      'bright',
+      'pop',
+      'good vibes',
+      'refreshing',
     ], 2);
 
     // Category tie-breakers when metadata is sparse.
@@ -877,11 +1026,9 @@ class TasteEngine {
         scores[EmotionCluster.heartbreak] =
             scores[EmotionCluster.heartbreak]! + 2;
       case 'enjoyment':
-        scores[EmotionCluster.euphoria] =
-            scores[EmotionCluster.euphoria]! + 2;
+        scores[EmotionCluster.euphoria] = scores[EmotionCluster.euphoria]! + 2;
       case 'happy':
-        scores[EmotionCluster.sunshine] =
-            scores[EmotionCluster.sunshine]! + 2;
+        scores[EmotionCluster.sunshine] = scores[EmotionCluster.sunshine]! + 2;
     }
 
     EmotionCluster best = EmotionCluster.sunshine;
@@ -929,7 +1076,9 @@ class TasteEngine {
   /// feeling it evokes, the creative intention behind it, and its core message.
   SongInsight analyzeSongInsight(Song song) {
     final emotion = classifyEmotion(song);
-    final title = song.title.trim().isNotEmpty ? song.title.trim() : 'This track';
+    final title = song.title.trim().isNotEmpty
+        ? song.title.trim()
+        : 'This track';
     final rawArtist = song.artist.trim();
     final hasArtist =
         rawArtist.isNotEmpty && rawArtist.toLowerCase() != 'unknown artist';
@@ -939,50 +1088,125 @@ class TasteEngine {
     final moodPhrase = moodTokens.isNotEmpty
         ? moodTokens.take(2).join(' & ').toLowerCase()
         : song.category.toLowerCase();
-    final genrePhrase =
-        genreTokens.isNotEmpty ? genreTokens.first : song.category;
+    final genrePhrase = genreTokens.isNotEmpty
+        ? genreTokens.first
+        : song.category;
 
-    final text =
-        '${song.title} ${song.mood} ${song.genre} ${song.category}'.toLowerCase();
+    final text = '${song.title} ${song.mood} ${song.genre} ${song.category}'
+        .toLowerCase();
 
     bool hasAny(List<String> keywords) => keywords.any(text.contains);
 
     final isHeartbreakLoss = hasAny(const [
-      'heartbreak', 'breakup', 'cry', 'tears', 'pain', 'sorrow', 'alone',
-      'lonely', 'miss', 'goodbye', 'broken', 'judai', 'dard', 'tanhai',
-      'bewafa', 'alvida', 'sad',
+      'heartbreak',
+      'breakup',
+      'cry',
+      'tears',
+      'pain',
+      'sorrow',
+      'alone',
+      'lonely',
+      'miss',
+      'goodbye',
+      'broken',
+      'judai',
+      'dard',
+      'tanhai',
+      'bewafa',
+      'alvida',
+      'sad',
     ]);
     final isDevotionLove = hasAny(const [
-      'love', 'romantic', 'ishq', 'pyaar', 'dil', 'tum', 'jaan', 'mohabbat',
-      'affection', 'forever', 'soulmate', 'crush', 'serenade', 'dua', 'heart',
+      'love',
+      'romantic',
+      'ishq',
+      'pyaar',
+      'dil',
+      'tum',
+      'jaan',
+      'mohabbat',
+      'affection',
+      'forever',
+      'soulmate',
+      'crush',
+      'serenade',
+      'dua',
+      'heart',
     ]);
     final isLateNightCalm = hasAny(const [
-      'late night', 'midnight', 'night', 'sleep', 'lofi', 'lo-fi', 'ambient',
-      'slowed', 'reverb', 'unplugged', 'calm', 'rain', 'moon', 'dream', 'chill',
+      'late night',
+      'midnight',
+      'night',
+      'sleep',
+      'lofi',
+      'lo-fi',
+      'ambient',
+      'slowed',
+      'reverb',
+      'unplugged',
+      'calm',
+      'rain',
+      'moon',
+      'dream',
+      'chill',
     ]);
     final isHighEnergy = hasAny(const [
-      'party', 'dance', 'club', 'edm', 'banger', 'hype', 'anthem', 'remix',
-      'celebrat', 'groove', 'pump', 'dj', 'nach', 'josh', 'upbeat', 'energetic',
+      'party',
+      'dance',
+      'club',
+      'edm',
+      'banger',
+      'hype',
+      'anthem',
+      'remix',
+      'celebrat',
+      'groove',
+      'pump',
+      'dj',
+      'nach',
+      'josh',
+      'upbeat',
+      'energetic',
     ]);
     final isNostalgiaReflection = hasAny(const [
-      'nostalgic', 'nostalgia', 'memories', 'memory', 'retro', 'classic',
-      'reflect', 'melanchol', 'acoustic', 'folk', 'yaad', 'bittersweet', 'past',
+      'nostalgic',
+      'nostalgia',
+      'memories',
+      'memory',
+      'retro',
+      'classic',
+      'reflect',
+      'melanchol',
+      'acoustic',
+      'folk',
+      'yaad',
+      'bittersweet',
+      'past',
     ]);
     final isSunlitOptimism = hasAny(const [
-      'sunny', 'sunshine', 'bright', 'cheerful', 'smile', 'joy', 'happy',
-      'good vibes', 'refreshing', 'morning', 'hope', 'freedom', 'uplifting',
+      'sunny',
+      'sunshine',
+      'bright',
+      'cheerful',
+      'smile',
+      'joy',
+      'happy',
+      'good vibes',
+      'refreshing',
+      'morning',
+      'hope',
+      'freedom',
+      'uplifting',
     ]);
 
     if (isHeartbreakLoss ||
         (emotion == EmotionCluster.heartbreak && !isNostalgiaReflection)) {
       return SongInsight(
         feeling: 'Raw vulnerability, quiet ache, and emotional release',
-        intention:
-            'To give voice to unspoken hurt and sit beside you through solitude',
+        intention: 'To give voice to unspoken hurt and sit beside you through solitude',
         message:
             '"$title"$byArtist leans into a $moodPhrase $genrePhrase pulse to remind you that feeling the weight of loss is part of healing.',
-        mentalBenefit:
-            'Iso-principle regulation: matching sadness co-activates the amygdala & prefrontal cortex to release emotional tension.',
+        mentalBenefit: 'Iso-principle regulation: matching sadness co-activates the amygdala & prefrontal cortex to release emotional tension.',
         emotion: emotion,
       );
     }
@@ -991,12 +1215,10 @@ class TasteEngine {
         (emotion == EmotionCluster.warmth && !isNostalgiaReflection)) {
       return SongInsight(
         feeling: 'Tender affection, closeness, and heartfelt devotion',
-        intention:
-            'To capture the warmth of cherishing someone deeply without holding back',
+        intention: 'To capture the warmth of cherishing someone deeply without holding back',
         message:
             'Through its $moodPhrase $genrePhrase phrasing, "$title"$byArtist speaks to wholehearted commitment and the quiet pull of love.',
-        mentalBenefit:
-            'Engages reward & bonding circuits, increasing oxytocin warmth and lowering HPA-axis stress cortisol.',
+        mentalBenefit: 'Engages reward & bonding circuits, increasing oxytocin warmth and lowering HPA-axis stress cortisol.',
         emotion: emotion,
       );
     }
@@ -1004,12 +1226,10 @@ class TasteEngine {
     if (isLateNightCalm || emotion == EmotionCluster.chill) {
       return SongInsight(
         feeling: 'Unrushed stillness, late-night ease, and grounded calm',
-        intention:
-            'To slow down a racing mind and create a soft, unbothered headspace',
+        intention: 'To slow down a racing mind and create a soft, unbothered headspace',
         message:
             '"$title"$byArtist settles into a $moodPhrase $genrePhrase groove made for quiet hours when the noise fades and thoughts clear.',
-        mentalBenefit:
-            'Slows heart rate via neural entrainment, boosts parasympathetic tone, and supports evening melatonin.',
+        mentalBenefit: 'Slows heart rate via neural entrainment, boosts parasympathetic tone, and supports evening melatonin.',
         emotion: emotion,
       );
     }
@@ -1017,12 +1237,10 @@ class TasteEngine {
     if (isHighEnergy || emotion == EmotionCluster.euphoria) {
       return SongInsight(
         feeling: 'Electric momentum, confidence, and shared celebration',
-        intention:
-            'To ignite the room, lift your pulse, and turn the moment into a celebration',
+        intention: 'To ignite the room, lift your pulse, and turn the moment into a celebration',
         message:
             'Driven by a $moodPhrase $genrePhrase rush, "$title"$byArtist pushes you to let go of hesitation and move with the high.',
-        mentalBenefit:
-            'Triggers striatal dopamine surges and morning-aligned alertness, lifting motivation and clearing sluggishness.',
+        mentalBenefit: 'Triggers striatal dopamine surges and morning-aligned alertness, lifting motivation and clearing sluggishness.',
         emotion: emotion,
       );
     }
@@ -1030,12 +1248,10 @@ class TasteEngine {
     if (isNostalgiaReflection || emotion == EmotionCluster.warmth) {
       return SongInsight(
         feeling: 'Bittersweet nostalgia, reflection, and lingering memories',
-        intention:
-            'To revisit moments that shaped you and honor how far you have come',
+        intention: 'To revisit moments that shaped you and honor how far you have come',
         message:
             '"$title"$byArtist carries a $moodPhrase $genrePhrase warmth that brings familiar faces, places, and seasons back into focus.',
-        mentalBenefit:
-            'Connects autobiographical hippocampus memories with reward pathways to ground mood and reduce anxiety.',
+        mentalBenefit: 'Connects autobiographical hippocampus memories with reward pathways to ground mood and reduce anxiety.',
         emotion: emotion,
       );
     }
@@ -1043,12 +1259,10 @@ class TasteEngine {
     if (isSunlitOptimism || emotion == EmotionCluster.sunshine) {
       return SongInsight(
         feeling: 'Lighthearted joy, clarity, and sunlit optimism',
-        intention:
-            'To brighten your outlook and keep an easy, hopeful rhythm in your step',
+        intention: 'To brighten your outlook and keep an easy, hopeful rhythm in your step',
         message:
             'With its $moodPhrase $genrePhrase lift, "$title"$byArtist celebrates simple joys and fresh-start energy.',
-        mentalBenefit:
-            'Promotes positive cognitive reappraisal and steady dopamine-serotonin tone for daytime focus.',
+        mentalBenefit: 'Promotes positive cognitive reappraisal and steady dopamine-serotonin tone for daytime focus.',
         emotion: emotion,
       );
     }
@@ -1058,8 +1272,7 @@ class TasteEngine {
       intention: 'To match your ${song.category.toLowerCase()} headspace',
       message:
           '"$title"$byArtist blends $moodPhrase and $genrePhrase textures to fit the moment naturally.',
-      mentalBenefit:
-          'Supports steady emotional regulation and intentional mood alignment.',
+      mentalBenefit: 'Supports steady emotional regulation and intentional mood alignment.',
       emotion: emotion,
     );
   }
@@ -1121,7 +1334,12 @@ class TasteEngine {
     int limit = 15,
   }) {
     final phase = currentDayPhase(now: now);
-    final profile = buildProfile(library, currentSong: currentSong);
+    final profile = buildProfile(
+      library,
+      currentSong: currentSong,
+      contextEvents: contextEvents,
+      now: now,
+    );
     final contextSummary = buildContextSummary(
       library,
       contextEvents,

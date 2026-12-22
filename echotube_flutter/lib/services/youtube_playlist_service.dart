@@ -44,7 +44,7 @@ class YouTubePlaylistService {
 
   /// Parses playlist ID, optional seed video ID, and original watch URL.
   static ({String playlistId, String? videoId, Uri? originalUri})?
-      parsePlaylistInput(String input) {
+  parsePlaylistInput(String input) {
     final trimmed = input.trim();
     if (trimmed.isEmpty) return null;
 
@@ -143,7 +143,11 @@ class YouTubePlaylistService {
     final seenKeys = <String>{};
 
     Uri? nextUri = firstUri;
-    for (var hop = 0; hop < 3 && collected.length < maxMixTracks && nextUri != null; hop++) {
+    for (
+      var hop = 0;
+      hop < 3 && collected.length < maxMixTracks && nextUri != null;
+      hop++
+    ) {
       final response = await http
           .get(nextUri, headers: _headers)
           .timeout(const Duration(seconds: 15));
@@ -214,7 +218,10 @@ class YouTubePlaylistService {
   }
 
   /// Parses `ytInitialData` from either a `/playlist` page or a `/watch` Mix page.
-  static List<YouTubePlaylistTrack> parsePlaylistTracksFromHtml(String html) {
+  static List<YouTubePlaylistTrack> parsePlaylistTracksFromHtml(
+    String html, {
+    bool preserveUploads = false,
+  }) {
     final jsonText = _extractYtInitialDataJson(html);
     if (jsonText == null) return const [];
 
@@ -236,7 +243,9 @@ class YouTubePlaylistService {
 
       final rawChannel = _readText(renderer['shortBylineText']);
       final parsed = cleanTitleAndArtist(rawTitle, rawChannel);
-      final key = Song.computeKey(parsed.title, parsed.artist);
+      final key = preserveUploads
+          ? videoId
+          : Song.computeKey(parsed.title, parsed.artist);
       if (!seen.add(key)) continue;
 
       final thumbs = renderer['thumbnail']?['thumbnails'];
@@ -251,7 +260,7 @@ class YouTubePlaylistService {
       tracks.add(
         YouTubePlaylistTrack(
           videoId: videoId,
-          title: parsed.title,
+          title: preserveUploads ? rawTitle : parsed.title,
           artist: parsed.artist,
           thumbnailUrl: thumbUrl,
         ),

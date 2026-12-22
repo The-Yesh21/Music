@@ -1,4 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../services/youtube_playlist_service.dart';
+import '../services/taste_engine.dart';
+import '../data/database_helper.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -65,13 +72,13 @@ class PeacefulMusicScreen extends StatefulWidget {
 
 class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
   final _uploads = <_Upload>[];
-  final _seen = <String>{};
   final _client = http.Client();
-  Iterator<_Upload>? _bundled;
-  String? _cursor;
-  bool _hasMore = true;
-  bool _loading = false;
-  bool _failed = false;
+  bool _loading = true;
+  bool _saved = true;
+  String _query = '';
+  bool _personalized = false;
+  Map<String, double> _affinity = {};
+  SharedPreferences? _prefs;
   DriveFolderCatalog _driveCatalog = DriveFolderCatalog.empty;
   bool _driveLoading = false;
   bool _onlyDrive = false;
@@ -79,7 +86,7 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
   @override
   void initState() {
     super.initState();
-    _loadMore();
+    _syncCatalog();
     _refreshDriveCatalog();
   }
 
@@ -121,61 +128,157 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
     ];
   }
 
-  Future<void> _loadMore() async {
-    if (_loading || !_hasMore) return;
-    setState(() {
-      _loading = true;
-      _failed = false;
-    });
+  Future<void> _syncCatalog() async {
+    const key = 'essential_uploads_v1';
+    final merged = <String, _Upload>{};
+    void merge(String json) {
+      final items = _readUploads(jsonDecode(json) as Map<String, dynamic>);
+      for (final item in items) {
+        merged[item.id] = item;
+      }
+    }
+
+    void publish() {
+      if (!mounted) return;
+      setState(() {
+        _uploads
+          ..clear()
+          ..addAll(merged.values);
+        _loading = false;
+      });
+    }
+
     try {
-      if (_bundled == null) {
-        try {
-          final uri = Uri.https(
-            'music-53zs.vercel.app',
-            '/api/peaceful-music',
-            _cursor == null ? null : {'cursor': _cursor!},
+      merge(
+        await rootBundle.loadString('assets/peaceful_music.json', cache: false),
+      );
+      if (!mounted) return;
+      _prefs = await SharedPreferences.getInstance();
+      merge(_prefs!.getString(key) ?? '{"items":[]}');
+    } catch (_) {
+      // A damaged cache must not prevent a live refresh.
+    }
+    publish();
+    if (!mounted) return;
+    unawaited(_loadTaste());
+    final fresh = <String, _Upload>{};
+    try {
+      String? cursor;
+      final cursors = <String>{};
+      do {
+        final uri = Uri.https(
+          'music-53zs.vercel.app',
+          '/api/peaceful-music',
+          cursor == null ? null : {'cursor': cursor},
+        );
+        final response = await _client
+            .get(uri)
+            .timeout(const Duration(seconds: 8));
+        if (!mounted || response.statusCode != 200) break;
+        final data =
+            jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+        for (final item in _readUploads(data)) {
+          fresh[item.id] = item;
+        }
+        cursor = data['nextCursor'] as String?;
+      } while (cursor != null && cursors.add(cursor));
+    } catch (_) {
+      // Keep pages already received.
+    }
+    if (!mounted) return;
+    // The deployed endpoint can serve an older snapshot without an API key.
+    try {
+      final uri = Uri.https('www.youtube.com', '/playlist', {
+        'list': _uploadsPlaylist,
+        'hl': 'en',
+      });
+      final response = await _client
+          .get(uri)
+          .timeout(const Duration(seconds: 8));
+      if (!mounted) return;
+      if (response.statusCode == 200) {
+        final latest = YouTubePlaylistService.parsePlaylistTracksFromHtml(
+          utf8.decode(response.bodyBytes),
+          preserveUploads: true,
+        );
+        for (final video in latest) {
+          if (video.videoId.isEmpty) continue;
+          fresh[video.videoId] = (
+            id: video.videoId,
+            title: video.title,
+            thumbnail: 'https://i.ytimg.com/vi/${video.videoId}/mqdefault.jpg',
           );
-          final response = await _client
-              .get(uri)
-              .timeout(const Duration(seconds: 8));
-          if (!mounted) return;
-          if (response.statusCode != 200) {
-            throw StateError('Catalog unavailable');
-          }
-          final data = jsonDecode(
-            utf8.decode(response.bodyBytes),
-          ) as Map<String, dynamic>;
-          final page = _readUploads(data);
-          final next = data['nextCursor'] as String?;
-          _uploads.addAll(page.where((video) => _seen.add(video.id)));
-          _hasMore = next != null && next != _cursor;
-          _cursor = next;
-          return;
-        } catch (_) {
-          if (!mounted) return;
-          final json = await rootBundle.loadString(
-            'assets/peaceful_music.json',
-          );
-          if (!mounted) return;
-          final data = jsonDecode(json) as Map<String, dynamic>;
-          _bundled = _readUploads(data)
-              .where((video) => !_seen.contains(video.id))
-              .iterator;
-          _hasMore = _bundled!.moveNext();
         }
       }
-      for (var count = 0; count < 50 && _hasMore; count++) {
-        final video = _bundled!.current;
-        _uploads.add(video);
-        _seen.add(video.id);
-        _hasMore = _bundled!.moveNext();
-      }
     } catch (_) {
-      _failed = true;
-    } finally {
-      if (mounted) setState(() => _loading = false);
+      // Offline browsing still includes every bundled recording.
     }
+    if (!mounted || fresh.isEmpty) return;
+    final additions = fresh.values
+        .where((v) => !merged.containsKey(v.id))
+        .toList();
+    final previous = merged.values.toList();
+    merged.clear();
+    for (final video in [...additions, ...previous]) {
+      merged[video.id] = fresh[video.id] ?? video;
+    }
+    _saved = false;
+    publish();
+    if (additions.isNotEmpty) unawaited(_loadTaste());
+    await _prefs?.setString(
+      key,
+      jsonEncode({
+        'items': [
+          for (final item in merged.values)
+            {'id': item.id, 'title': item.title},
+        ],
+      }),
+    );
   }
+
+  Future<void> _loadTaste() async {
+    final controller = widget.controller;
+    if (controller == null) return;
+    final events = await controller.db.getRecentContextEvents();
+    if (!mounted) return;
+    final songs = _uploads
+        .map((v) => _toPlayableSong(v).copyWith(title: v.title))
+        .toList();
+    final summary = TasteEngine.instance.buildContextSummary(songs, events);
+    final weights = <String, double>{};
+    for (final song in songs) {
+      final score = summary.songContextScores[song.songKey] ?? 0;
+      if (score == 0) continue;
+      for (final word in _terms(song.title)) {
+        weights[word] = (weights[word] ?? 0) + score;
+      }
+    }
+    setState(() {
+      _affinity = {
+        for (final song in songs)
+          song.songKey.substring('essential_classics::'.length):
+              _terms(song.title)
+                  .fold<double>(0, (sum, term) => sum + (weights[term] ?? 0)) -
+              (summary.songContextScores.containsKey(song.songKey) ? 2 : 0),
+      };
+    });
+  }
+
+  Set<String> _terms(String title) => RegExp(r'[a-zäöü]{4,}')
+      .allMatches(title.toLowerCase())
+      .map((m) => m[0]!)
+      .where(
+        (word) => !const {
+          'classical',
+          'music',
+          'with',
+          'that',
+          'from',
+          'your',
+          'this',
+        }.contains(word),
+      )
+      .toSet();
 
   Song _toPlayableSong(_Upload video, {DriveAudioFile? driveFile}) {
     var clean = video.title.split('|').first.trim();
@@ -192,9 +295,10 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
     ).firstMatch(video.title);
     final artist = composerMatch?.group(1) ?? 'Essential Classics';
     final matchedDrive =
-        driveFile ?? _driveCatalog.matchUpload(youtubeId: video.id, title: video.title);
-    final driveStreamUrl = matchedDrive != null &&
-            GoogleDriveAudioService.instance.isConfigured
+        driveFile ??
+        _driveCatalog.matchUpload(youtubeId: video.id, title: video.title);
+    final driveStreamUrl =
+        matchedDrive != null && GoogleDriveAudioService.instance.isConfigured
         ? matchedDrive.streamUrl(GoogleDriveAudioService.apiKey)
         : null;
 
@@ -233,42 +337,55 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
   }
 
   List<_Upload> get _visibleUploads {
-    if (!_onlyDrive) return _uploads;
-    return _uploads
+    final videos = _uploads
         .where(
-          (video) =>
-              _driveCatalog.matchUpload(youtubeId: video.id, title: video.title) !=
-              null,
+          (v) =>
+              v.title.toLowerCase().contains(_query) &&
+              (!_onlyDrive ||
+                  _driveCatalog.matchUpload(youtubeId: v.id, title: v.title) !=
+                      null),
         )
         .toList();
+    if (_personalized && _affinity.values.any((score) => score != 0)) {
+      videos.sort(
+        (a, b) => (_affinity[b.id] ?? 0).compareTo(_affinity[a.id] ?? 0),
+      );
+    }
+    return videos;
   }
 
   List<DriveAudioFile> get _unmatchedDriveFiles {
     final matchedIds = <String>{};
     for (final video in _uploads) {
-      final match =
-          _driveCatalog.matchUpload(youtubeId: video.id, title: video.title);
+      final match = _driveCatalog.matchUpload(
+        youtubeId: video.id,
+        title: video.title,
+      );
       if (match != null) matchedIds.add(match.id);
     }
     return _driveCatalog.files
-        .where((file) => !matchedIds.contains(file.id))
+        .where(
+          (file) =>
+              !matchedIds.contains(file.id) &&
+              file.displayTitle.toLowerCase().contains(_query),
+        )
         .toList();
   }
 
   List<Song> _buildBackgroundQueue() {
     final driveSongs = <Song>[];
-    final fallbackSongs = <Song>[];
+
     final seenKeys = <String>{};
 
     for (final video in _visibleUploads) {
-      final match =
-          _driveCatalog.matchUpload(youtubeId: video.id, title: video.title);
+      final match = _driveCatalog.matchUpload(
+        youtubeId: video.id,
+        title: video.title,
+      );
       final song = _toPlayableSong(video, driveFile: match);
       if (seenKeys.add(song.songKey)) {
         if (match != null) {
           driveSongs.add(song);
-        } else {
-          fallbackSongs.add(song);
         }
       }
     }
@@ -280,15 +397,12 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
       }
     }
 
-    if (driveSongs.isNotEmpty) {
-      return [...driveSongs, ...fallbackSongs];
-    }
-    return fallbackSongs;
+    return driveSongs;
   }
 
-  Future<void> _playUpload(_Upload video) async {
+  Future<void> _playUpload(_Upload video, {bool shuffle = false}) async {
     final ctrl = widget.controller;
-    if (ctrl != null) {
+    if (_onlyDrive && ctrl != null) {
       final queue = _buildBackgroundQueue();
       final chosen = _toPlayableSong(video);
       await ctrl.playSong(chosen, queue: queue);
@@ -305,55 +419,38 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
       await _openYouTube(url);
       return;
     }
+    final queue = _visibleUploads;
+    final start = queue.indexWhere((v) => v.id == video.id);
+    if (start < 0) return;
+    await ctrl?.audioHandler.pause();
+    if (!mounted) return;
     widget.onPlaybackOpened();
-    final player = YoutubePlayerController.fromVideoId(
-      videoId: video.id,
-      autoPlay: true,
+    if (shuffle) queue.shuffle();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      sheetAnimationStyle: widget.reduceMotion
+          ? AnimationStyle.noAnimation
+          : null,
+      builder: (_) => _ClassicsPlayer(
+        queue: queue,
+        start: shuffle ? 0 : start,
+        prefs: _prefs,
+        db: ctrl?.db,
+        open: _openYouTube,
+      ),
     );
-    try {
-      await showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        useSafeArea: true,
-        sheetAnimationStyle: widget.reduceMotion
-            ? AnimationStyle.noAnimation
-            : null,
-        builder: (context) => SafeArea(
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ListTile(
-                  title: Text(video.title),
-                  trailing: IconButton(
-                    tooltip: 'Close player',
-                    icon: const Icon(Icons.close),
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                ),
-                YoutubePlayer(controller: player),
-                TextButton.icon(
-                  icon: const Icon(Icons.open_in_new),
-                  label: const Text('Watch on YouTube'),
-                  onPressed: () {
-                    Navigator.pop(context);
-                    _openYouTube(url);
-                  },
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    } finally {
-      await player.close();
-    }
+    if (mounted) await _loadTaste();
   }
 
   Future<void> _openYouTube(Uri url) async {
     try {
       if (await launchUrl(url, mode: LaunchMode.externalApplication)) {
-        if (mounted) widget.onPlaybackOpened();
+        if (mounted) {
+          await widget.controller?.audioHandler.pause();
+          if (mounted) widget.onPlaybackOpened();
+        }
         return;
       }
     } on Exception {
@@ -407,9 +504,9 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                         contentPadding: EdgeInsets.zero,
                         title: const Text('Essential Classics'),
                         subtitle: Text(
-                          _bundled == null
-                              ? 'Open the uploads playlist on YouTube'
-                              : 'Showing the saved catalog · Open playlist on YouTube',
+                          !_saved
+                              ? '${_uploads.length} uploads · Open playlist on YouTube'
+                              : 'Showing the saved catalog · ${_uploads.length} uploads',
                         ),
                         trailing: const Icon(Icons.open_in_new_rounded),
                         onTap: () => _openYouTube(
@@ -417,6 +514,39 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                             'list': _uploadsPlaylist,
                           }),
                         ),
+                      ),
+                      TextField(
+                        decoration: const InputDecoration(
+                          prefixIcon: Icon(Icons.search),
+                          hintText: 'Search all Essential Classics',
+                        ),
+                        onChanged: (value) =>
+                            setState(() => _query = value.trim().toLowerCase()),
+                      ),
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          FilterChip(
+                            label: const Text('For you'),
+                            selected: _personalized,
+                            onSelected: (value) =>
+                                setState(() => _personalized = value),
+                          ),
+                          if (!_onlyDrive && visibleUploads.isNotEmpty) ...[
+                            ActionChip(
+                              label: const Text('Play all'),
+                              onPressed: () =>
+                                  _playUpload(visibleUploads.first),
+                            ),
+                            ActionChip(
+                              label: const Text('Shuffle'),
+                              onPressed: () => _playUpload(
+                                visibleUploads.first,
+                                shuffle: true,
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                       if (_driveCatalog.files.isNotEmpty)
                         Padding(
@@ -442,7 +572,8 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                             ],
                           ),
                         ),
-                      if (widget.controller != null &&
+                      if (_onlyDrive &&
+                          widget.controller != null &&
                           (visibleUploads.isNotEmpty ||
                               extraDriveFiles.isNotEmpty))
                         Padding(
@@ -467,8 +598,9 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                                     _driveCatalog.files.isNotEmpty
                                         ? 'Play Full Drive Mixes'
                                         : 'Play in Background',
-                                    style:
-                                        const TextStyle(fontWeight: FontWeight.w700),
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -495,16 +627,6 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                     return const Padding(
                       padding: EdgeInsets.all(20),
                       child: Center(child: CircularProgressIndicator()),
-                    );
-                  }
-                  if (_hasMore && !_onlyDrive) {
-                    return TextButton(
-                      onPressed: _loadMore,
-                      child: Text(
-                        _failed
-                            ? 'Couldn’t load uploads · Retry'
-                            : 'Load more uploads',
-                      ),
                     );
                   }
                   return totalRows == 0
@@ -607,6 +729,193 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                 );
               },
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ClassicsPlayer extends StatefulWidget {
+  const _ClassicsPlayer({
+    required this.queue,
+    required this.start,
+    required this.prefs,
+    required this.db,
+    required this.open,
+  });
+  final List<_Upload> queue;
+  final int start;
+  final SharedPreferences? prefs;
+  final DatabaseHelper? db;
+  final Future<void> Function(Uri url) open;
+
+  @override
+  State<_ClassicsPlayer> createState() => _ClassicsPlayerState();
+}
+
+class _ClassicsPlayerState extends State<_ClassicsPlayer> {
+  late int index = widget.start;
+  _Upload get video => widget.queue[index];
+  String get bookmark => 'classics_position_${video.id}';
+  final clock = Stopwatch();
+  late final YoutubePlayerController player;
+  late final StreamSubscription<YoutubePlayerValue> states;
+  late final StreamSubscription<YoutubeVideoState> positions;
+  int seconds = 0;
+  int duration = 0;
+  bool automatic = false;
+  bool active = false;
+  bool finished = false;
+  bool failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    seconds = widget.prefs?.getInt(bookmark) ?? 0;
+    player = YoutubePlayerController.fromVideoId(
+      videoId: video.id,
+      autoPlay: true,
+      startSeconds: seconds.toDouble(),
+    );
+    states = player.stream.listen((state) {
+      if (!mounted || finished) return;
+      final meta = state.metaData;
+      if (meta.videoId.isNotEmpty && meta.videoId != video.id) return;
+      if (meta.duration.inSeconds > 0) duration = meta.duration.inSeconds;
+      if (state.playerState == PlayerState.playing && !state.hasError) {
+        active = true;
+        clock.start();
+      } else {
+        clock.stop();
+      }
+      failed = state.hasError;
+      if (state.playerState == PlayerState.ended && active && !failed) {
+        _move(1, ended: true);
+      }
+    });
+    positions = player.videoStateStream.listen((state) {
+      if (!active || finished) return;
+      final next = state.position.inSeconds;
+      if (next ~/ 10 != seconds ~/ 10 && duration >= 600) {
+        widget.prefs?.setInt(bookmark, next);
+      }
+      seconds = next;
+    });
+  }
+
+  void _save({bool ended = false, bool skipped = false}) {
+    if (finished) return;
+    finished = true;
+    clock.stop();
+    if (!active || failed) return;
+    if (ended || (duration > 0 && seconds >= duration - 5)) {
+      widget.prefs?.remove(bookmark);
+    } else if (duration >= 600) {
+      widget.prefs?.setInt(bookmark, seconds);
+    }
+    final ms = clock.elapsedMilliseconds;
+    if (ms < 500) return;
+    final score = TasteEngine.listenScore(
+      listenedMs: ms,
+      durationMs: duration * 1000,
+      skipped: skipped,
+      automatic: automatic,
+    );
+    final now = DateTime.now();
+    widget.db?.recordContextEvent(
+      ListeningContextEvent(
+        songKey: 'essential_classics::${video.id}',
+        dayPhase: TasteEngine.instance.currentDayPhase(now: now).name,
+        hourOfDay: now.hour,
+        listenedMs: ms,
+        durationMs: duration * 1000,
+        automatic: automatic,
+        preference: score,
+        wasEarlySkip: score < 0,
+        wasRepeat: false,
+        playedAt: now.millisecondsSinceEpoch,
+      ),
+    );
+  }
+
+  void _move(int offset, {bool ended = false}) {
+    _save(ended: ended, skipped: !ended);
+    final target = index + offset;
+    if (target >= widget.queue.length || target < 0) return;
+    setState(() {
+      index = target;
+      automatic = ended;
+      active = false;
+      failed = false;
+      finished = false;
+      clock.reset();
+      duration = 0;
+      seconds = widget.prefs?.getInt(bookmark) ?? 0;
+    });
+    player.loadVideoById(videoId: video.id, startSeconds: seconds.toDouble());
+  }
+
+  @override
+  void dispose() {
+    _save();
+    states.cancel();
+    positions.cancel();
+    player.close();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) _save();
+      },
+      child: SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                title: Text(video.title),
+                subtitle: Text('${index + 1} of ${widget.queue.length}'),
+                trailing: IconButton(
+                  tooltip: 'Close player',
+                  icon: const Icon(Icons.close),
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ),
+              YoutubePlayer(controller: player),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  IconButton(
+                    tooltip: 'Previous',
+                    onPressed: index > 0 ? () => _move(-1) : null,
+                    icon: const Icon(Icons.skip_previous),
+                  ),
+                  TextButton.icon(
+                    icon: const Icon(Icons.open_in_new),
+                    label: const Text('Watch on YouTube'),
+                    onPressed: () {
+                      final url = Uri.https('www.youtube.com', '/watch', {
+                        'v': video.id,
+                        't': '${seconds}s',
+                      });
+                      Navigator.pop(context);
+                      widget.open(url);
+                    },
+                  ),
+                  IconButton(
+                    tooltip: 'Next',
+                    onPressed: index + 1 < widget.queue.length
+                        ? () => _move(1)
+                        : null,
+                    icon: const Icon(Icons.skip_next),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
       ),

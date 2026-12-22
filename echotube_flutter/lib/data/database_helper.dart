@@ -8,6 +8,9 @@ import '../models/song.dart';
 class ListeningContextEvent {
   const ListeningContextEvent({
     this.id,
+    this.durationMs = 0,
+    this.preference,
+    this.automatic = false,
     required this.songKey,
     required this.dayPhase,
     required this.hourOfDay,
@@ -18,6 +21,9 @@ class ListeningContextEvent {
   });
 
   final int? id;
+  final int durationMs;
+  final double? preference;
+  final bool automatic;
   final String songKey;
   final String dayPhase;
   final int hourOfDay;
@@ -29,6 +35,9 @@ class ListeningContextEvent {
   factory ListeningContextEvent.fromDbMap(Map<String, dynamic> map) {
     return ListeningContextEvent(
       id: map['id'] as int?,
+      durationMs: map['duration_ms'] as int? ?? 0,
+      preference: (map['preference'] as num?)?.toDouble(),
+      automatic: map['automatic'] == 1,
       songKey: map['song_key'] as String,
       dayPhase: (map['day_phase'] as String?) ?? 'afternoon',
       hourOfDay: map['hour_of_day'] as int? ?? 12,
@@ -40,14 +49,17 @@ class ListeningContextEvent {
   }
 
   Map<String, Object?> toDbMap() => {
-        'song_key': songKey,
-        'day_phase': dayPhase,
-        'hour_of_day': hourOfDay,
-        'listened_ms': listenedMs,
-        'was_early_skip': wasEarlySkip ? 1 : 0,
-        'was_repeat': wasRepeat ? 1 : 0,
-        'played_at': playedAt,
-      };
+    'song_key': songKey,
+    'day_phase': dayPhase,
+    'hour_of_day': hourOfDay,
+    'listened_ms': listenedMs,
+    'duration_ms': durationMs,
+    'preference': preference,
+    'automatic': automatic ? 1 : 0,
+    'was_early_skip': wasEarlySkip ? 1 : 0,
+    'was_repeat': wasRepeat ? 1 : 0,
+    'played_at': playedAt,
+  };
 }
 
 class DatabaseHelper {
@@ -58,7 +70,7 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._init();
 
   static const String _dbName = 'echotube.db';
-  static const int _dbVersion = 3;
+  static const int _dbVersion = 4;
   static const String songsTable = 'songs';
   static const String playEventsTable = 'play_events';
 
@@ -96,6 +108,16 @@ class DatabaseHelper {
         }
         if (oldVersion < 3) {
           await _createContextEventsSchema(db);
+        } else if (oldVersion < 4) {
+          await db.execute(
+            'ALTER TABLE $playEventsTable ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0',
+          );
+          await db.execute(
+            'ALTER TABLE $playEventsTable ADD COLUMN preference REAL',
+          );
+          await db.execute(
+            'ALTER TABLE $playEventsTable ADD COLUMN automatic INTEGER NOT NULL DEFAULT 0',
+          );
         }
       },
     );
@@ -109,6 +131,9 @@ class DatabaseHelper {
         day_phase TEXT NOT NULL,
         hour_of_day INTEGER NOT NULL,
         listened_ms INTEGER NOT NULL DEFAULT 0,
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        preference REAL,
+        automatic INTEGER NOT NULL DEFAULT 0,
         was_early_skip INTEGER NOT NULL DEFAULT 0,
         was_repeat INTEGER NOT NULL DEFAULT 0,
         played_at INTEGER NOT NULL
@@ -191,8 +216,7 @@ class DatabaseHelper {
     final rows = await db.query(
       songsTable,
       where: includeRemoved ? null : 'is_removed = 0',
-      orderBy:
-          'is_custom DESC, CASE WHEN is_custom = 1 THEN -created_at ELSE created_at END ASC',
+      orderBy: 'is_custom DESC, CASE WHEN is_custom = 1 THEN -created_at ELSE created_at END ASC',
     );
     return rows.map(Song.fromDbMap).toList();
   }
@@ -265,7 +289,11 @@ class DatabaseHelper {
     final db = await database;
     final batch = db.batch();
     for (final song in songs) {
-      batch.insert(songsTable, song.toDbMap(), conflictAlgorithm: ConflictAlgorithm.ignore);
+      batch.insert(
+        songsTable,
+        song.toDbMap(),
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
       if (song.imageUrl != null || song.streamUrl != null) {
         batch.rawUpdate(
           '''
@@ -277,7 +305,13 @@ class DatabaseHelper {
             ((stream_url IS NULL OR stream_url = '') AND ? IS NOT NULL)
           )
           ''',
-          [song.imageUrl, song.streamUrl, song.songKey, song.imageUrl, song.streamUrl],
+          [
+            song.imageUrl,
+            song.streamUrl,
+            song.songKey,
+            song.imageUrl,
+            song.streamUrl,
+          ],
         );
       }
     }
@@ -354,19 +388,23 @@ class DatabaseHelper {
     required int listenedMs,
     required bool isEarlySkip,
     required bool isFullPlay,
+    ListeningContextEvent? event,
   }) async {
     final db = await database;
     final safeMs = listenedMs < 0 ? 0 : listenedMs;
-    await db.rawUpdate(
-      '''
+    await db.transaction((txn) async {
+      await txn.rawUpdate(
+        '''
       UPDATE $songsTable
       SET total_listen_ms = total_listen_ms + ?,
           early_skip_count = early_skip_count + ?,
           full_play_count = full_play_count + ?
       WHERE song_key = ?
       ''',
-      [safeMs, isEarlySkip ? 1 : 0, isFullPlay ? 1 : 0, songKey],
-    );
+        [safeMs, isEarlySkip ? 1 : 0, isFullPlay ? 1 : 0, songKey],
+      );
+      if (event != null) await txn.insert(playEventsTable, event.toDbMap());
+    });
   }
 
   Future<void> recordContextEvent(ListeningContextEvent event) async {

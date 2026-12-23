@@ -206,38 +206,65 @@ class _TopBar extends StatelessWidget {
             );
           },
         ),
+        const SizedBox(width: 6),
         ListenableBuilder(
           listenable: controller.sleepTimer,
           builder: (context, _) {
             final snap = controller.sleepTimer.snapshot;
-            return IconButton(
-              onPressed: () => showSleepTimerSheet(context, controller),
-              icon: Icon(
-                snap.isActive
-                    ? Icons.bedtime_rounded
-                    : Icons.bedtime_outlined,
-                size: 21,
-                color: snap.isCountingDown || snap.isFadingOut
-                    ? SpotifyColors.orangeAccent
-                    : snap.isActive
-                        ? SpotifyColors.textPrimary
-                        : SpotifyColors.textSecondary,
-              ),
-              tooltip: snap.isActive
+            final highlighted = snap.isCountingDown || snap.isFadingOut;
+            final accentColor = highlighted
+                ? SpotifyColors.orangeAccent
+                : snap.isActive
+                    ? SpotifyColors.textPrimary
+                    : SpotifyColors.textSecondary;
+            return Tooltip(
+              message: snap.isActive
                   ? 'Sleep Timer (${snap.shortBadge})'
                   : 'Sleep Timer',
+              child: InkWell(
+                onTap: () => showSleepTimerSheet(context, controller),
+                borderRadius: BorderRadius.circular(16),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: highlighted
+                        ? SpotifyColors.orangeAccent.withValues(alpha: 0.16)
+                        : SpotifyColors.elevated.withValues(alpha: 0.85),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: highlighted
+                          ? SpotifyColors.orangeAccent.withValues(alpha: 0.65)
+                          : SpotifyColors.divider,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.snooze_rounded,
+                        size: 16,
+                        color: accentColor,
+                      ),
+                      if (snap.shortBadge.isNotEmpty) ...[
+                        const SizedBox(width: 4),
+                        Text(
+                          snap.shortBadge,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: accentColor,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
             );
           },
-        ),
-        IconButton(
-          onPressed: controller.toggleBatterySaver,
-          icon: Icon(
-            controller.isBatterySaver
-                ? Icons.battery_saver
-                : Icons.dark_mode_outlined,
-            size: 22,
-          ),
-          tooltip: 'OLED Battery Saver',
         ),
       ],
     );

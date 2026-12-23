@@ -267,11 +267,10 @@ class SleepTimerService extends ChangeNotifier {
     required this.onCancelFadeOut,
     SleepMonitorBridge? bridge,
     DateTime Function()? clock,
-    Duration tickInterval = const Duration(seconds: 15),
+    this.tickInterval = const Duration(seconds: 15),
     this.fadeOutDuration = const Duration(seconds: 20),
   })  : _bridge = bridge ?? MethodChannelSleepMonitorBridge(),
-        _clock = clock ?? DateTime.now,
-        _tickInterval = tickInterval;
+        _clock = clock ?? DateTime.now;
 
   static const List<int> selectableMinutes = <int>[30, 35, 40];
   static const int defaultTimeoutMinutes = 35;
@@ -286,7 +285,7 @@ class SleepTimerService extends ChangeNotifier {
   final VoidCallback onCancelFadeOut;
   final SleepMonitorBridge _bridge;
   final DateTime Function() _clock;
-  final Duration _tickInterval;
+  final Duration tickInterval;
   final Duration fadeOutDuration;
 
   SleepTimerMode _mode = SleepTimerMode.smartAuto;
@@ -522,7 +521,7 @@ class SleepTimerService extends ChangeNotifier {
   void _syncTicker() {
     final shouldTick = _mode != SleepTimerMode.off;
     if (shouldTick && _tickTimer == null) {
-      _tickTimer = Timer.periodic(_tickInterval, (_) => evaluateTick());
+      _tickTimer = Timer.periodic(tickInterval, (_) => evaluateTick());
     } else if (!shouldTick && _tickTimer != null) {
       _tickTimer?.cancel();
       _tickTimer = null;

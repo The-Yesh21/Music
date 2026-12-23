@@ -90,7 +90,7 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
                 Row(
                   children: [
                     Icon(
-                      Icons.bedtime_rounded,
+                      Icons.snooze_rounded,
                       color: snap.isActive
                           ? SpotifyColors.orangeAccent
                           : SpotifyColors.textSecondary,

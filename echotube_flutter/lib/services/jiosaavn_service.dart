@@ -200,6 +200,40 @@ class JioSaavnService {
 
   final Map<String, List<JioSaavnTrack>> _cache = {};
   final Map<String, Future<List<JioSaavnTrack>>> _inFlight = {};
+  final Map<String, Future<String?>> _artistPortraits = {};
+
+  Future<String?> artistPortrait(String artist) {
+    final key = artist.trim().toLowerCase();
+    return _artistPortraits.putIfAbsent(key, () async {
+      await _acquireSlot();
+      try {
+        for (final endpoint in endpoints) {
+          try {
+            final uri = Uri.parse(endpoint.replaceFirst('/songs', '/artists'))
+                .replace(queryParameters: {'query': artist, 'limit': '5'});
+            final response = await http.get(uri).timeout(requestTimeout);
+            if (response.statusCode != 200) continue;
+            final data = jsonDecode(response.body);
+            final results = data['data']?['results'];
+            if (results is! List) continue;
+            for (final row in results.whereType<Map<String, dynamic>>()) {
+              if (_normalizeCompare(row['name']?.toString() ?? '') !=
+                  _normalizeCompare(artist)) {
+                continue;
+              }
+              final image = JioSaavnTrack._extractBestImage(row['image']);
+              if (image != null && image.isNotEmpty) return image;
+            }
+          } catch (_) {
+            // Try the other existing search endpoint.
+          }
+        }
+        return null;
+      } finally {
+        _releaseSlot();
+      }
+    });
+  }
 
   int _activeCount = 0;
   final Queue<Completer<void>> _waiters = Queue<Completer<void>>();
@@ -223,7 +257,10 @@ class JioSaavnService {
     }
   }
 
-  Future<List<JioSaavnTrack>> searchSongs(String query, {int limit = 20}) async {
+  Future<List<JioSaavnTrack>> searchSongs(
+    String query, {
+    int limit = 20,
+  }) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return const [];
 
@@ -318,7 +355,8 @@ class JioSaavnService {
     if (url == null || url.isEmpty) return false;
     final lower = url.toLowerCase();
     if (lower.contains('googleapis.com/drive/')) return false;
-    return RegExp(r'_(?:12|48|96|160)\.(?:mp4|m4a|mp3)(?:\?|$)').hasMatch(lower);
+    return RegExp(r'_(?:12|48|96|160)\.(?:mp4|m4a|mp3)(?:\?|$)')
+        .hasMatch(lower);
   }
 
   Future<List<JioSaavnTrack>> _runSearch(String query, int limit) async {

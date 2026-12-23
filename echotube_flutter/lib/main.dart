@@ -125,6 +125,7 @@ class _EchoTubeShellState extends State<_EchoTubeShell> {
           return FavoriteArtistsScreen(
             library: widget.controller.songs,
             initial: widget.controller.favoriteArtists,
+            initialMoods: widget.controller.favoriteMoods,
             onSave: widget.controller.saveFavoriteArtists,
           );
         }

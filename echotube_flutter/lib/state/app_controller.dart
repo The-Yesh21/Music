@@ -52,6 +52,18 @@ class AppController extends ChangeNotifier {
   List<Song> _songs = const [];
   List<ListeningContextEvent> _contextEvents = const [];
   bool _isLoading = true;
+  bool needsArtistSetup = false;
+  List<String> favoriteArtists = const [];
+
+  Future<void> saveFavoriteArtists(List<String> artists) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList('favorite_artists_v1', artists);
+    favoriteArtists = List.unmodifiable(artists);
+    needsArtistSetup = false;
+    _recomputeRecommendations();
+    notifyListeners();
+    unawaited(refreshDiscovery());
+  }
   bool _isSyncing = false;
   bool _isBatterySaver = false;
   bool _isDarkMode = true;
@@ -194,6 +206,8 @@ class AppController extends ChangeNotifier {
 
     try {
       final prefs = await SharedPreferences.getInstance();
+      favoriteArtists = prefs.getStringList('favorite_artists_v1') ?? const [];
+      needsArtistSetup = !prefs.containsKey('favorite_artists_v1');
       _isDarkMode = prefs.getBool(_darkModePrefKey) ?? true;
       SpotifyColors.setDarkMode(_isDarkMode);
       themeNotifier.value = _isDarkMode;
@@ -247,6 +261,7 @@ class AppController extends ChangeNotifier {
     final currentSong = audioHandler.currentSongNotifier.value;
     final profile = TasteEngine.instance.buildProfile(
       _songs,
+      favoriteArtists: favoriteArtists,
       currentSong: currentSong,
       contextEvents: _contextEvents,
     );
@@ -283,6 +298,7 @@ class AppController extends ChangeNotifier {
       final all = await db.getAllSongs(includeRemoved: true);
       final results = await TasteEngine.instance.discoverNewSongs(
         allExistingSongs: all,
+        favoriteArtists: favoriteArtists,
         currentSong: audioHandler.currentSongNotifier.value,
         contextEvents: _contextEvents,
         limit: 15,

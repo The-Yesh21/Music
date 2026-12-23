@@ -1,5 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'favorite_artists_screen.dart';
 
 import '../models/song.dart';
 import '../state/app_controller.dart';
@@ -70,6 +71,22 @@ class HomeScreen extends StatelessWidget {
                             fontSize: 24,
                             fontWeight: FontWeight.w700,
                             letterSpacing: -0.5,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Choose favorite artists',
+                        icon: const Icon(Icons.people_outline_rounded),
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (routeContext) => FavoriteArtistsScreen(
+                              library: controller.songs,
+                              initial: controller.favoriteArtists,
+                              onSave: (artists) async {
+                                await controller.saveFavoriteArtists(artists);
+                                if (routeContext.mounted) Navigator.pop(routeContext);
+                              },
+                            ),
                           ),
                         ),
                       ),

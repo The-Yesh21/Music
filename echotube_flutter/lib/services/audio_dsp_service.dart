@@ -40,6 +40,14 @@ enum EqPreset {
     shortLabel: 'Clarity',
     subtitle: 'Airy strings, warm mids & crisp separation',
     loudnessBoostDb: 2.5,
+  ),
+  classicalCompressed(
+    id: 'classical_compressed',
+    label: 'Classical Warmth',
+    shortLabel: 'Classical',
+    subtitle:
+        'Gentle midrange clarity, reduced harsh highs and modest amplification',
+    loudnessBoostDb: 1.5,
   );
 
   const EqPreset({
@@ -74,13 +82,14 @@ class AudioDspService {
   static const String _presetPrefKey = 'echotube_eq_preset_v1';
   static const String _loudnessPrefKey = 'echotube_loudness_norm_v1';
 
-  final ValueNotifier<EqPreset> presetNotifier =
-      ValueNotifier<EqPreset>(EqPreset.vocalStudio);
+  final ValueNotifier<EqPreset> presetNotifier = ValueNotifier<EqPreset>(
+    EqPreset.vocalStudio,
+  );
   final ValueNotifier<bool> loudnessNormNotifier = ValueNotifier<bool>(true);
   final ValueNotifier<bool> hardwareEffectsSupportedNotifier =
       ValueNotifier<bool>(!kIsWeb && Platform.isAndroid);
   final ValueNotifier<List<({double centerHz, double gainDb})>>
-      activeBandsNotifier = ValueNotifier<List<({double centerHz, double gainDb})>>(
+  activeBandsNotifier = ValueNotifier<List<({double centerHz, double gainDb})>>(
     previewCurve(EqPreset.vocalStudio),
   );
 
@@ -170,14 +179,17 @@ class AudioDspService {
         final isFlat = preset == EqPreset.flat;
         await eq.setEnabled(!isFlat);
         if (!isFlat) {
-          final params =
-              await eq.parameters.timeout(const Duration(seconds: 2));
+          final params = await eq.parameters.timeout(
+            const Duration(seconds: 2),
+          );
           final minDb = params.minDecibels;
           final maxDb = params.maxDecibels;
           final liveBands = <({double centerHz, double gainDb})>[];
           for (final band in params.bands) {
-            final targetDb = gainForCenterFrequency(preset, band.centerFrequency)
-                .clamp(minDb, maxDb);
+            final targetDb = gainForCenterFrequency(
+              preset,
+              band.centerFrequency,
+            ).clamp(minDb, maxDb);
             await band.setGain(targetDb);
             liveBands.add((centerHz: band.centerFrequency, gainDb: targetDb));
           }
@@ -225,6 +237,13 @@ class AudioDspService {
         if (centerHz < 700) return 1.0;
         if (centerHz <= 4500) return 2.8;
         return 3.2;
+      case EqPreset.classicalCompressed:
+        if (centerHz < 120) return 0.5;
+        if (centerHz < 350) return -1.0;
+        if (centerHz < 1000) return 0.5;
+        if (centerHz <= 4500) return 1.5;
+        if (centerHz <= 9000) return -0.5;
+        return -2.0;
     }
   }
 

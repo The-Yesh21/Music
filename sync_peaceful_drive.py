@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -130,45 +131,68 @@ def ensure_faststart_m4a(src_path: Path, dst_path: Path) -> None:
         src_path.unlink()
 
 
-def fetch_youtube_title(video_id: str, use_node_js: bool) -> str:
+def build_yt_dlp_base_args(
+    use_node_js: bool,
+    cookies_path: str = "",
+    cookies_from_browser: str = "",
+) -> list[str]:
+    cmd = [sys.executable, "-m", "yt_dlp", "--no-playlist"]
+    if use_node_js:
+        cmd.extend(["--js-runtimes", "node", "--remote-components", "ejs:github"])
+    if cookies_from_browser:
+        cmd.extend(["--cookies-from-browser", cookies_from_browser])
+    elif cookies_path:
+        cmd.extend(["--cookies", cookies_path])
+    return cmd
+
+
+def fetch_youtube_title(
+    video_id: str,
+    use_node_js: bool,
+    cookies_path: str = "",
+    cookies_from_browser: str = "",
+) -> str:
     cmd = [
-        sys.executable,
-        "-m",
-        "yt_dlp",
+        *build_yt_dlp_base_args(
+            use_node_js=use_node_js,
+            cookies_path=cookies_path,
+            cookies_from_browser=cookies_from_browser,
+        ),
         "--no-download",
-        "--no-playlist",
         "--print",
         "%(title)s",
+        f"https://www.youtube.com/watch?v={video_id}",
     ]
-    if use_node_js:
-        cmd.extend(["--js-runtimes", "node"])
-    cmd.append(f"https://www.youtube.com/watch?v={video_id}")
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
     title = res.stdout.strip().splitlines()[0] if res.stdout.strip() else ""
     return title or video_id
 
 
 def download_to_temp(
-    video_id: str, title: str, temp_dir: Path, use_node_js: bool
+    video_id: str,
+    title: str,
+    temp_dir: Path,
+    use_node_js: bool,
+    cookies_path: str = "",
+    cookies_from_browser: str = "",
 ) -> Path:
     clean = safe_filename(title.split("|")[0].strip() or title)
     final_path = temp_dir / f"[{video_id}] {clean}.m4a"
     raw_template = str(temp_dir / f"_raw_{video_id}.%(ext)s")
     yt_url = f"https://www.youtube.com/watch?v={video_id}"
     cmd = [
-        sys.executable,
-        "-m",
-        "yt_dlp",
-        "--no-playlist",
+        *build_yt_dlp_base_args(
+            use_node_js=use_node_js,
+            cookies_path=cookies_path,
+            cookies_from_browser=cookies_from_browser,
+        ),
         "--no-part",
         "-f",
         "140/bestaudio[ext=m4a]/bestaudio",
         "-o",
         raw_template,
+        yt_url,
     ]
-    if use_node_js:
-        cmd.extend(["--js-runtimes", "node"])
-    cmd.append(yt_url)
 
     print(f"\n>>> Downloading [{video_id}] {clean} ...")
     subprocess.run(cmd, check=True)
@@ -285,7 +309,7 @@ def upload_via_rclone(file_path: Path, remote_name: str, folder_id: str) -> None
         folder_id,
         "--disable-http2",
         "--drive-chunk-size",
-        "2M",
+        "16M",
         "--timeout",
         "45s",
         "--retries",
@@ -344,6 +368,24 @@ def main() -> int:
         type=int,
         default=1,
         help="Concurrent download/upload workers (default: 1)",
+    )
+    parser.add_argument(
+        "--cookies",
+        type=str,
+        default="",
+        help="Path to Netscape cookies.txt exported from your browser",
+    )
+    parser.add_argument(
+        "--cookies-from-browser",
+        type=str,
+        default="",
+        help="Browser name for yt-dlp cookie loading (e.g. chrome, edge, firefox)",
+    )
+    parser.add_argument(
+        "--delay",
+        type=float,
+        default=8.0,
+        help="Seconds to pause between mixes when running sequentially (default: 8)",
     )
     parser.add_argument("--folder-id", type=str, default="", help="Override Drive folder ID")
     parser.add_argument("--api-key", type=str, default="", help="Override Drive API key")
@@ -422,7 +464,10 @@ def main() -> int:
                 print(f"Skipping {vid} (already in Google Drive)")
                 continue
             title = catalog_by_id.get(vid) or fetch_youtube_title(
-                vid, use_node_js=use_node_js
+                vid,
+                use_node_js=use_node_js,
+                cookies_path=args.cookies,
+                cookies_from_browser=args.cookies_from_browser,
             )
             targets.append((vid, title))
     else:
@@ -451,7 +496,14 @@ def main() -> int:
             temp_dir = Path(tmp)
             temp_file: Path | None = None
             try:
-                temp_file = download_to_temp(vid, title, temp_dir, use_node_js=use_node_js)
+                temp_file = download_to_temp(
+                    vid,
+                    title,
+                    temp_dir,
+                    use_node_js=use_node_js,
+                    cookies_path=args.cookies,
+                    cookies_from_browser=args.cookies_from_browser,
+                )
                 upload_and_delete(temp_file)
                 return True
             except Exception as exc:
@@ -463,7 +515,9 @@ def main() -> int:
     completed = 0
     failed = 0
     if workers == 1:
-        for vid, title in targets:
+        for idx, (vid, title) in enumerate(targets):
+            if idx > 0 and args.delay > 0:
+                time.sleep(args.delay)
             if sync_one(vid, title):
                 drive_ids.add(vid)
                 completed += 1

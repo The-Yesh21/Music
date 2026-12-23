@@ -36,3 +36,5 @@ peaceful_downloads/
 gdrive_client_secrets.json
 gdrive_token.json
 gdrive_service_account.json
+cookies.txt
+*_cookies.txt

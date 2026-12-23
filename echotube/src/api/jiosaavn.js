@@ -144,6 +144,29 @@ export function getBestImage(images) {
     || null;
 }
 
+const artistPhotos = new Map();
+export function artistPortrait(name) {
+  const key = name.trim().toLowerCase();
+  if (!artistPhotos.has(key)) {
+    artistPhotos.set(key, (async () => {
+      await acquireSlot();
+      try {
+        const normalize = value => value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+        for (const endpoint of ENDPOINTS) {
+          try {
+            const results = await tryEndpoint(endpoint.replace('/songs', '/artists'), name, 5);
+            const artist = results.find(row => normalize(row.name || '') === normalize(name));
+            const photo = getBestImage(artist?.image);
+            if (photo) return photo;
+          } catch { /* Try the next endpoint. */ }
+        }
+        return null;
+      } finally { releaseSlot(); }
+    })());
+  }
+  return artistPhotos.get(key);
+}
+
 export function getBestStreamUrl(downloadUrls) {
   if (!Array.isArray(downloadUrls) || downloadUrls.length === 0) return null;
 

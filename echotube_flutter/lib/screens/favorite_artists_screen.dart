@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/song.dart';
+import '../services/jiosaavn_service.dart';
 
 class FavoriteArtistsScreen extends StatefulWidget {
   const FavoriteArtistsScreen({
@@ -8,18 +9,61 @@ class FavoriteArtistsScreen extends StatefulWidget {
     required this.library,
     required this.initial,
     required this.onSave,
+    this.initialMoods = const [],
+    this.portraitLoader,
   });
 
   final List<Song> library;
   final List<String> initial;
-  final Future<void> Function(List<String>) onSave;
+  final List<String> initialMoods;
+  final Future<String?> Function(String)? portraitLoader;
+  final Future<void> Function(List<String>, List<String>) onSave;
 
   @override
   State<FavoriteArtistsScreen> createState() => _FavoriteArtistsScreenState();
 }
 
+class _ArtistPortrait extends StatefulWidget {
+  const _ArtistPortrait({
+    super.key,
+    required this.artist,
+    required this.loader,
+  });
+  final String artist;
+  final Future<String?> Function(String) loader;
+
+  @override
+  State<_ArtistPortrait> createState() => _ArtistPortraitState();
+}
+
+class _ArtistPortraitState extends State<_ArtistPortrait> {
+  late final Future<String?> portrait = widget.loader(widget.artist);
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipOval(
+      child: FutureBuilder<String?>(
+        future: portrait,
+        builder: (_, snapshot) {
+          final url = snapshot.data;
+          if (url == null || url.isEmpty) {
+            return const Icon(Icons.person_rounded, size: 44);
+          }
+          return Image.network(
+            url,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) =>
+                const Icon(Icons.person_rounded, size: 44),
+          );
+        },
+      ),
+    );
+  }
+}
+
 class _FavoriteArtistsScreenState extends State<FavoriteArtistsScreen> {
   late final selected = <String>{...widget.initial};
+  late final moods = <String>{...widget.initialMoods};
   final search = TextEditingController();
   bool saving = false;
   String query = '';
@@ -33,7 +77,7 @@ class _FavoriteArtistsScreenState extends State<FavoriteArtistsScreen> {
   Future<void> save() async {
     setState(() => saving = true);
     try {
-      await widget.onSave(selected.toList());
+      await widget.onSave(selected.toList(), moods.toList());
     } finally {
       if (mounted) setState(() => saving = false);
     }
@@ -91,6 +135,31 @@ class _FavoriteArtistsScreenState extends State<FavoriteArtistsScreen> {
                 'Choose your favorite artists. We will find new music for you.',
               ),
               const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final mood in [
+                    ('Happy', 'Happy', Icons.wb_sunny_outlined),
+                    ('Lonely', 'Calm / emotional', Icons.nights_stay_outlined),
+                    ('Enjoyment', 'Energetic', Icons.bolt_rounded),
+                  ])
+                    FilterChip(
+                      avatar: Icon(mood.$3, size: 18),
+                      label: Text(mood.$2),
+                      selected: moods.contains(mood.$1),
+                      onSelected: saving
+                          ? null
+                          : (value) => setState(() {
+                              if (value) {
+                                moods.add(mood.$1);
+                              } else {
+                                moods.remove(mood.$1);
+                              }
+                            }),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
               TextField(
                 controller: search,
                 decoration: const InputDecoration(
@@ -133,9 +202,11 @@ class _FavoriteArtistsScreenState extends State<FavoriteArtistsScreen> {
                     final chosen = selected.contains(name);
                     return InkWell(
                       borderRadius: BorderRadius.circular(16),
-                      onTap: () => setState(() {
-                        if (!selected.remove(name)) selected.add(name);
-                      }),
+                      onTap: saving
+                          ? null
+                          : () => setState(() {
+                              if (!selected.remove(name)) selected.add(name);
+                            }),
                       child: Column(
                         children: [
                           Stack(
@@ -155,9 +226,12 @@ class _FavoriteArtistsScreenState extends State<FavoriteArtistsScreen> {
                                     width: 3,
                                   ),
                                 ),
-                                child: const Icon(
-                                  Icons.person_rounded,
-                                  size: 44,
+                                child: _ArtistPortrait(
+                                  key: ValueKey(name),
+                                  artist: name,
+                                  loader:
+                                      widget.portraitLoader ??
+                                      JioSaavnService.instance.artistPortrait,
                                 ),
                               ),
                               if (chosen)
@@ -194,8 +268,12 @@ class _FavoriteArtistsScreenState extends State<FavoriteArtistsScreen> {
                 child: FilledButton(
                   onPressed: saving ? null : save,
                   child: Text(
-                    selected.isEmpty
+                    saving
+                        ? 'Finding your music…'
+                        : selected.isEmpty && moods.isEmpty
                         ? 'Skip for now'
+                        : selected.isEmpty
+                        ? 'Continue'
                         : 'Continue · ${selected.length} selected',
                   ),
                 ),

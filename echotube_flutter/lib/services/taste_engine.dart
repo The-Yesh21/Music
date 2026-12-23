@@ -410,6 +410,7 @@ class TasteEngine {
   TasteProfile buildProfile(
     List<Song> library, {
     List<String> favoriteArtists = const [],
+    List<String> favoriteMoods = const [],
     List<ListeningContextEvent> contextEvents = const [],
     DateTime? now,
     Song? currentSong,
@@ -417,6 +418,9 @@ class TasteEngine {
     final artistScores = <String, double>{};
     final artistDisplay = <String, String>{};
     final categoryScores = <String, double>{};
+    for (final mood in favoriteMoods) {
+      categoryScores[mood] = 12;
+    }
     final genreScores = <String, double>{};
     final genreDisplay = <String, String>{};
     final moodScores = <String, double>{};
@@ -722,6 +726,7 @@ class TasteEngine {
   Future<List<DiscoveredRecommendation>> discoverNewSongs({
     required List<Song> allExistingSongs,
     List<String> favoriteArtists = const [],
+    List<String> favoriteMoods = const [],
     Song? currentSong,
     List<ListeningContextEvent> contextEvents = const [],
     DateTime? now,
@@ -733,6 +738,7 @@ class TasteEngine {
     final profile = buildProfile(
       visibleLibrary,
       favoriteArtists: favoriteArtists,
+      favoriteMoods: favoriteMoods,
       currentSong: currentSong,
       contextEvents: contextEvents,
       now: now,
@@ -855,7 +861,11 @@ class TasteEngine {
         .toList();
     final preferred = [
       for (final artist in favoriteArtists)
-        (query: artist, reason: 'From your favorite artists', category: profile.dominantCategory),
+        (
+          query: artist,
+          reason: 'From your favorite artists',
+          category: profile.dominantCategory,
+        ),
     ];
     final ordered = [
       ...preferred,
@@ -863,8 +873,13 @@ class TasteEngine {
       ...queries.where((q) => !personalized.contains(q)),
     ];
     final queried = <String>{};
-    final perArtist = favoriteArtists.isEmpty ? 4 : (limit ~/ favoriteArtists.length).clamp(1, 4);
-    for (final q in ordered.where((q) => queried.add(q.query.toLowerCase())).take(5 + favoriteArtists.length)) {
+    final perArtist = favoriteArtists.isEmpty
+        ? 4
+        : (limit ~/ favoriteArtists.length).clamp(1, 4);
+    for (final q
+        in ordered
+            .where((q) => queried.add(q.query.toLowerCase()))
+            .take(5 + favoriteArtists.length)) {
       if (discovered.length >= limit) break;
       try {
         final results = await service.searchSongs(q.query, limit: 10);

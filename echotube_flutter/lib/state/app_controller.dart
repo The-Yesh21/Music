@@ -54,16 +54,102 @@ class AppController extends ChangeNotifier {
   bool _isLoading = true;
   bool needsArtistSetup = false;
   List<String> favoriteArtists = const [];
+  List<String> favoriteMoods = const [];
 
-  Future<void> saveFavoriteArtists(List<String> artists) async {
+  Future<void> saveFavoriteArtists(
+    List<String> artists,
+    List<String> moods,
+  ) async {
+    final completingSetup = needsArtistSetup;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList('favorite_artists_v1', artists);
+    await prefs.setStringList('favorite_moods_v2', moods);
     favoriteArtists = List.unmodifiable(artists);
-    needsArtistSetup = false;
+    favoriteMoods = List.unmodifiable(moods);
+    _sessionWalkInStack = const [];
     _recomputeRecommendations();
+    if (completingSetup) {
+      final queue = await _onboardingQueue();
+      await prefs.setBool('taste_onboarding_v2', true);
+      needsArtistSetup = false;
+      notifyListeners();
+      if (queue.isNotEmpty) {
+        unawaited(
+          audioHandler.playQueue(queue, shuffle: false, automatic: true),
+        );
+      } else if (artists.isNotEmpty || moods.isNotEmpty) {
+        audioHandler.errorNotifier.value =
+            'No matching music is available yet. Try Search when connected.';
+      }
+    }
     notifyListeners();
     unawaited(refreshDiscovery());
   }
+
+  Future<List<Song>> _onboardingQueue() async {
+    final matching = _recommendedLibrary
+        .map((r) => r.song)
+        .where(
+          (song) =>
+              (favoriteArtists.isEmpty ||
+              song.artist
+                  .split(',')
+                  .any(
+                    (artist) => favoriteArtists.any(
+                      (name) =>
+                          name.toLowerCase() == artist.trim().toLowerCase(),
+                    ),
+                  )),
+        )
+        .toList();
+    if (favoriteArtists.isEmpty) {
+      return matching
+          .where(
+            (song) =>
+                favoriteMoods.isEmpty || favoriteMoods.contains(song.category),
+          )
+          .toList();
+    }
+    final seen = matching.map((song) => song.songKey).toSet();
+    final category = favoriteMoods.firstOrNull ?? 'Happy';
+    final discovered = await Future.wait(
+      favoriteArtists.take(5).map((artist) async {
+        try {
+          final tracks = await JioSaavnService.instance
+              .searchSongs(artist, limit: 8)
+              .timeout(const Duration(seconds: 12));
+          return tracks
+              .where(
+                (track) =>
+                    track.downloadUrls.isNotEmpty &&
+                    track.artist.toLowerCase().contains(artist.toLowerCase()),
+              )
+              .take(3)
+              .map(
+                (track) => track.toSong(
+                  category,
+                  quality: audioHandler.qualityNotifier.value,
+                ),
+              )
+              .toList();
+        } catch (_) {
+          return <Song>[];
+        }
+      }),
+    );
+    matching.sort(
+      (a, b) => (favoriteMoods.contains(b.category) ? 1 : 0).compareTo(
+        favoriteMoods.contains(a.category) ? 1 : 0,
+      ),
+    );
+    return [
+      ...matching,
+      for (final group in discovered)
+        for (final song in group)
+          if (seen.add(song.songKey)) song,
+    ];
+  }
+
   bool _isSyncing = false;
   bool _isBatterySaver = false;
   bool _isDarkMode = true;
@@ -207,7 +293,8 @@ class AppController extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       favoriteArtists = prefs.getStringList('favorite_artists_v1') ?? const [];
-      needsArtistSetup = !prefs.containsKey('favorite_artists_v1');
+      favoriteMoods = prefs.getStringList('favorite_moods_v2') ?? const [];
+      needsArtistSetup = prefs.getBool('taste_onboarding_v2') != true;
       _isDarkMode = prefs.getBool(_darkModePrefKey) ?? true;
       SpotifyColors.setDarkMode(_isDarkMode);
       themeNotifier.value = _isDarkMode;
@@ -230,21 +317,22 @@ class AppController extends ChangeNotifier {
     audioHandler.historyRevision.addListener(_onHistoryChanged);
     audioHandler.recommendedQueue = () =>
         _recommendedLibrary.map((r) => r.song).toList();
-    final stack = walkInStackSongs;
-    if (audioHandler.currentSongNotifier.value == null && stack.isNotEmpty) {
-      unawaited(
-        audioHandler.playQueue(
-          stack,
-          startIndex: 0,
-          shuffle: false,
-          automatic: true,
-        ),
-      );
+    if (!needsArtistSetup && audioHandler.currentSongNotifier.value == null) {
+      unawaited(_startPersonalizedPlayback());
     }
 
     unawaited(sleepTimer.init());
-    unawaited(refreshDiscovery());
+    if (!needsArtistSetup) unawaited(refreshDiscovery());
     unawaited(syncNow());
+  }
+
+  Future<void> _startPersonalizedPlayback() async {
+    final queue = favoriteArtists.isEmpty && favoriteMoods.isEmpty
+        ? walkInStackSongs
+        : await _onboardingQueue();
+    if (audioHandler.currentSongNotifier.value == null && queue.isNotEmpty) {
+      await audioHandler.playQueue(queue, shuffle: false, automatic: true);
+    }
   }
 
   void _onCurrentSongChanged() {
@@ -262,6 +350,7 @@ class AppController extends ChangeNotifier {
     final profile = TasteEngine.instance.buildProfile(
       _songs,
       favoriteArtists: favoriteArtists,
+      favoriteMoods: favoriteMoods,
       currentSong: currentSong,
       contextEvents: _contextEvents,
     );
@@ -299,6 +388,7 @@ class AppController extends ChangeNotifier {
       final results = await TasteEngine.instance.discoverNewSongs(
         allExistingSongs: all,
         favoriteArtists: favoriteArtists,
+        favoriteMoods: favoriteMoods,
         currentSong: audioHandler.currentSongNotifier.value,
         contextEvents: _contextEvents,
         limit: 15,

@@ -82,8 +82,9 @@ class HomeScreen extends StatelessWidget {
                             builder: (routeContext) => FavoriteArtistsScreen(
                               library: controller.songs,
                               initial: controller.favoriteArtists,
-                              onSave: (artists) async {
-                                await controller.saveFavoriteArtists(artists);
+                              initialMoods: controller.favoriteMoods,
+                              onSave: (artists, moods) async {
+                                await controller.saveFavoriteArtists(artists, moods);
                                 if (routeContext.mounted) Navigator.pop(routeContext);
                               },
                             ),

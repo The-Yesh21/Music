@@ -33,7 +33,8 @@ export function updateTaste(taste, song, action) {
     delete updated[key];
   } else {
     const { Title, Artist, Mood, Genre, Category } = song;
-    updated[key] = { Title, Artist, Mood, Genre, Category, plays, liked };
+    updated[key] = { Title, Artist, Mood, Genre, Category, plays, liked,
+      lastPlayedAt: action === 'play' ? Date.now() : previous?.lastPlayedAt };
   }
   return updated;
 }
@@ -57,8 +58,10 @@ function features(song) {
   return result;
 }
 
-export function recommendSongs(songs, taste, limit = 15) {
+export function recommendSongs(songs, taste, limit = 15, preferences = {}) {
   const affinities = new Map();
+  for (const artist of preferences.artists || []) affinities.set('artist/' + artist.trim().toLowerCase(), 8);
+  for (const mood of preferences.moods || []) affinities.set('category/' + mood.toLowerCase(), 12);
   for (const entry of Object.values(taste)) {
     const strength = Math.log2(1 + entry.plays) + (entry.liked ? 3 : 0);
     for (const [feature] of features(entry)) {

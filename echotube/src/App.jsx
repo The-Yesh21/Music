@@ -3,6 +3,8 @@ import categorizedSongsData from './categorized_songs.json';
 import ThemeToggle from './ThemeToggle';
 import InstallBanner from './InstallBanner';
 import PeacefulMusic from './PeacefulMusic';
+import MusicHome from './MusicHome';
+import ArtistPicker from './ArtistPicker';
 import { loadTaste, recommendSongs, saveTaste, songKey, updateTaste } from './taste';
 import { useMediaSession } from './hooks/useMediaSession';
 import { searchSongs, getBestImage, getBestStreamUrl, getTrackArtists, mapApiTrackToSong } from './api/jiosaavn';
@@ -17,10 +19,19 @@ import {
   nativeGetDuration,
 } from './nativeAudioBridge';
 import './index.css';
+import './mobileTheme.css';
 
 const CATEGORIES = ['Happy', 'Lonely', 'Enjoyment'];
 const CUSTOM_SONGS_KEY = 'echotube_custom_songs';
 const REMOVED_SONGS_KEY = 'echotube_removed_songs';
+const PREFERENCES_KEY = 'echotube_artist_preferences_v2';
+
+function readPreferences() {
+  try {
+    const value = JSON.parse(localStorage.getItem(PREFERENCES_KEY));
+    return value && Array.isArray(value.artists) && Array.isArray(value.moods) ? value : null;
+  } catch { return null; }
+}
 // Cloud persistence: Supabase via the Vercel serverless function at /api/songs.
 // On the web the relative path works (same-origin on the deployed site, and with
 // `vercel dev`). Inside the native app the WebView origin is https://localhost,
@@ -224,11 +235,14 @@ function SearchResultRow({ track, onSelect }) {
 function App() {
   const [songs, setSongs] = useState([]);
   const [activeCategory, setActiveCategory] = useState('Happy');
-  const [section, setSection] = useState('mood');
+  const [section, setSection] = useState('home');
+  const [libraryFilter, setLibraryFilter] = useState('all');
   const [selectedVideo, setSelectedVideo] = useState(null);
   const [taste, setTaste] = useState(loadTaste);
-  const [recommendationQueue, setRecommendationQueue] = useState(null);
-  const recommendedSongs = useMemo(() => recommendSongs(songs, taste), [songs, taste]);
+  const [preferences, setPreferences] = useState(readPreferences);
+  const [editingPreferences, setEditingPreferences] = useState(false);
+  const playbackQueueRef = useRef(null);
+  const recommendedSongs = useMemo(() => recommendSongs(songs, taste, 15, preferences || {}), [songs, taste, preferences]);
   const playbackRequest = useRef(0);
   const youtubeActive = useRef(false);
   const pendingListen = useRef(null);
@@ -389,18 +403,16 @@ function App() {
     };
   }, [searchQuery]);
 
-  const categorySongs = section === 'for-you'
-    ? recommendationQueue || recommendedSongs
+  const visibleSongs = section === 'library'
+    ? songs.filter(s => libraryFilter === 'all' || (libraryFilter === 'liked' ? taste[songKey(s)]?.liked : s.Category === libraryFilter))
     : songs.filter(s => s.Category === activeCategory);
-  const isSearchMode = searchQuery.trim().length > 0;
+  const getPlaybackQueue = () => playbackQueueRef.current || visibleSongs;
+  const isSearchMode = section === 'search' || searchQuery.trim().length > 0;
 
   const changeSection = (next, category = activeCategory) => {
     setSection(next);
     setActiveCategory(category);
     setSelectedVideo(null);
-    setRecommendationQueue(null);
-    setIsShuffle(false);
-    shuffleQueueRef.current = [];
     setSearchQuery('');
     setPendingTrack(null);
   };
@@ -434,6 +446,7 @@ function App() {
   };
 
   const getUpcomingSongs = (song) => {
+    const categorySongs = getPlaybackQueue();
     if (!song || categorySongs.length === 0) return [];
     const upcoming = [];
     if (isShuffle) {
@@ -476,13 +489,27 @@ function App() {
   };
   preloadRef.current = preloadUpcoming;
 
-  const playCategoryShuffle = () => {
-    if (categorySongs.length === 0) return;
+  const playCategoryShuffle = (list = visibleSongs) => {
+    if (list.length === 0) return;
 
-    const shuffled = shuffleArray(categorySongs);
+    const shuffled = shuffleArray(list);
+    playbackQueueRef.current = list;
     shuffleQueueRef.current = shuffled.slice(1);
     setIsShuffle(true);
     searchAndPlay(shuffled[0], undefined, true);
+  };
+
+  const playFromList = (song, list, image) => {
+    playbackQueueRef.current = list;
+    setIsShuffle(false);
+    shuffleQueueRef.current = [];
+    searchAndPlay(song, image);
+  };
+
+  const savePreferences = (next) => {
+    try { localStorage.setItem(PREFERENCES_KEY, JSON.stringify(next)); } catch {}
+    setPreferences(next);
+    setEditingPreferences(false);
   };
 
   const searchAndPlay = async (song, preloadedImgUrl, isAutoPlay = false) => {
@@ -541,7 +568,7 @@ function App() {
 
   const autoSkipToNext = (failedSong) => {
     autoSkipCountRef.current += 1;
-    if (autoSkipCountRef.current >= Math.max(categorySongs.length, 1)) {
+    if (autoSkipCountRef.current >= Math.max(getPlaybackQueue().length, 1)) {
       autoSkipCountRef.current = 0;
       setIsPlaying(false);
       return;
@@ -624,6 +651,7 @@ function App() {
     });
 
     shuffleQueueRef.current = shuffleQueueRef.current.filter(s => songKey(s) !== key);
+    if (playbackQueueRef.current) playbackQueueRef.current = playbackQueueRef.current.filter(s => songKey(s) !== key);
 
     if (wasPlaying) {
       const remainingInCategory = songs.filter(
@@ -767,6 +795,7 @@ function App() {
   };
 
   const playNext = (fromSong = null) => {
+    const categorySongs = getPlaybackQueue();
     if (youtubeActive.current || categorySongs.length === 0) return;
 
     const base = fromSong || queuePosRef.current || currentSong;
@@ -796,6 +825,7 @@ function App() {
   };
 
   const playPrev = () => {
+    const categorySongs = getPlaybackQueue();
     if (youtubeActive.current || categorySongs.length === 0) return;
     const base = queuePosRef.current || currentSong;
     if (!base) return;
@@ -915,10 +945,12 @@ function App() {
       <header className="app-header">
         <div className="app-header-top">
           <div>
-            <p className="app-eyebrow">Your music</p>
-            <h1 className="app-title">EchoTube</h1>
+            <p className="app-eyebrow">EchoTube</p>
+            <h1 className="app-title">{section === 'search' ? 'Search' : section === 'library' ? 'Your Library' : new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 17 ? 'Good afternoon' : 'Good evening'}</h1>
           </div>
           <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
+            <button type="button" className="icon-btn" aria-label="Choose favorite artists" title="Favorite artists"
+              onClick={() => setEditingPreferences(true)}>♙</button>
             <button
               type="button"
               className={`icon-btn ${isBatterySaver ? 'active-shuffle' : ''}`}
@@ -947,6 +979,7 @@ function App() {
             onChange={(e) => {
               if (e.target.value.trim()) setSelectedVideo(null);
               setSearchQuery(e.target.value);
+              setSection('search');
             }}
             aria-label="Search for a song"
           />
@@ -965,7 +998,7 @@ function App() {
           )}
         </div>
 
-        <div className="category-buttons" role="tablist" aria-label="Music collections">
+        {(section === 'home' || section === 'mood' || section === 'for-you' || section === 'peaceful') && <div className="category-buttons" role="tablist" aria-label="Music collections">
           {CATEGORIES.map(category => {
             const count = songs.filter(s => s.Category === category).length;
             return (
@@ -994,7 +1027,7 @@ function App() {
             <span className="collection-source">Recommendations</span>
             <span className="picks-wave" aria-hidden="true"><i /><i /><i /><i /><i /></span>
           </button>
-        </div>
+        </div>}
       </header>
 
       <main className="main-content collection-view" key={isSearchMode ? 'search' : section === 'mood' ? activeCategory : section}>
@@ -1009,7 +1042,9 @@ function App() {
               </p>
             </div>
 
-            {isSearching && searchResults.length === 0 ? (
+            {!searchQuery.trim() ? (
+              <div className="empty-state"><p>Find a song, artist or album.</p></div>
+            ) : isSearching && searchResults.length === 0 ? (
               <div className="empty-state">
                 <p>Searching for songs…</p>
               </div>
@@ -1029,6 +1064,9 @@ function App() {
               </div>
             )}
           </>
+        ) : section === 'home' ? (
+          <MusicHome songs={songs} recommended={recommendedSongs} taste={taste}
+            onNavigate={changeSection} onPlay={playFromList} onShuffle={playCategoryShuffle} />
         ) : section === 'peaceful' ? (
           <PeacefulMusic selected={selectedVideo}
             onSelect={id => id ? pauseForYouTube(id) : setSelectedVideo(null)}
@@ -1044,8 +1082,7 @@ function App() {
                 <SongRow key={songKey(song)} song={song}
                   isActive={!!currentSong && songKey(currentSong) === songKey(song)}
                   onPlay={(pick, image) => {
-                    setRecommendationQueue(recommendedSongs);
-                    searchAndPlay(pick, image);
+                    playFromList(pick, recommendedSongs, image);
                   }} />
               ))}
             </div>
@@ -1053,15 +1090,19 @@ function App() {
         ) : (
           <>
             <div className="section-header">
-              <h2>{activeCategory}</h2>
-              <p>{categorySongs.length} song{categorySongs.length === 1 ? '' : 's'}</p>
+              <h2>{section === 'library' ? 'Your collection' : activeCategory}</h2>
+              <p>{visibleSongs.length} song{visibleSongs.length === 1 ? '' : 's'}</p>
             </div>
 
-            {categorySongs.length > 0 && (
+            {section === 'library' && <div className="library-filters">
+              {['all', 'liked', ...CATEGORIES].map(filter => <button key={filter} aria-pressed={libraryFilter === filter}
+                onClick={() => setLibraryFilter(filter)}>{filter === 'all' ? 'All songs' : filter === 'liked' ? 'Liked songs' : filter}</button>)}
+            </div>}
+            {visibleSongs.length > 0 && (
               <button
                 type="button"
                 className={`shuffle-play-btn shuffle-play-btn-${activeCategory.toLowerCase()} ${isShuffle ? 'active' : ''}`}
-                onClick={playCategoryShuffle}
+                onClick={() => playCategoryShuffle(visibleSongs)}
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                   <path d="M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z" />
@@ -1070,17 +1111,17 @@ function App() {
               </button>
             )}
 
-            {categorySongs.length === 0 ? (
+            {visibleSongs.length === 0 ? (
               <div className="empty-state">
                 <p>No songs in this category yet.</p>
               </div>
             ) : (
               <div className="song-list">
-                {categorySongs.map((song, idx) => (
+                {visibleSongs.map((song, idx) => (
                   <SongRow
                     key={`${song.Title}-${song.Artist}-${idx}`}
                     song={song}
-                    onPlay={searchAndPlay}
+                    onPlay={(pick, image) => playFromList(pick, visibleSongs, image)}
                     onRemove={removeSong}
                     isActive={currentSong?.Title === song.Title}
                   />
@@ -1090,6 +1131,19 @@ function App() {
           </>
         )}
       </main>
+
+      <nav className="echo-dock" aria-label="Main navigation">
+        {[
+          ['home', 'Home', 'M3 10l9-7 9 7v11h-6v-7H9v7H3z'],
+          ['search', 'Search', 'M10 4a6 6 0 104 10l6 6 1-1-6-6a6 6 0 00-5-9z'],
+          ['library', 'Your Library', 'M4 4h3v16H4zM10 4h3v16h-3zM16 5l3-1 4 15-3 1z']
+        ].map(([target, label, path]) => <button key={target} type="button" aria-current={(target === 'home' ? !['search','library'].includes(section) : section === target) ? 'page' : undefined}
+          onClick={() => changeSection(target)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={path}/></svg><span>{label}</span></button>)}
+        <button type="button" onClick={() => playCategoryShuffle(recommendedSongs)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5l2-2 15 15v-5h2v9h-9v-2h5zM13 3h9v9h-2V7l-5 5-2-2 5-5h-5zM3 19l6-6 2 2-6 6z"/></svg><span>Shuffle Mix</span></button>
+      </nav>
+      {(editingPreferences || (!preferences && songs.length > 0)) && <ArtistPicker
+        songs={songs} initial={preferences || {}} onSave={savePreferences}
+        onClose={preferences ? () => setEditingPreferences(false) : undefined} />}
 
       {pendingTrack && (
         <div className="category-modal-backdrop" role="presentation">

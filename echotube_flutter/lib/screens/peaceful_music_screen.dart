@@ -16,6 +16,7 @@ import 'package:youtube_player_iframe/youtube_player_iframe.dart';
 
 import '../models/song.dart';
 import '../services/google_drive_audio_service.dart';
+import '../services/audio_dsp_service.dart';
 import '../state/app_controller.dart';
 import '../theme/spotify_theme.dart';
 
@@ -400,9 +401,17 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
     return driveSongs;
   }
 
-  Future<void> _playUpload(_Upload video, {bool shuffle = false}) async {
+  Future<void> _playUpload(
+    _Upload video, {
+    bool shuffle = false,
+    bool embed = false,
+  }) async {
     final ctrl = widget.controller;
-    if (_onlyDrive && ctrl != null) {
+    final driveMatch = _driveCatalog.matchUpload(
+      youtubeId: video.id,
+      title: video.title,
+    );
+    if (!embed && ctrl != null && driveMatch != null) {
       final queue = _buildBackgroundQueue();
       final chosen = _toPlayableSong(video);
       await ctrl.playSong(chosen, queue: queue);
@@ -412,10 +421,13 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
     final url = Uri.https('www.youtube.com', '/watch', {
       'v': video.id,
       'list': _uploadsPlaylist,
+      if ((_prefs?.getInt('classics_position_${video.id}') ?? 0) > 0)
+        't': '${_prefs!.getInt('classics_position_${video.id}')}s',
     });
-    if (!kIsWeb &&
-        defaultTargetPlatform != TargetPlatform.android &&
-        defaultTargetPlatform != TargetPlatform.iOS) {
+    if (!embed ||
+        (!kIsWeb &&
+            defaultTargetPlatform != TargetPlatform.android &&
+            defaultTargetPlatform != TargetPlatform.iOS)) {
       await _openYouTube(url);
       return;
     }
@@ -532,6 +544,29 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                             onSelected: (value) =>
                                 setState(() => _personalized = value),
                           ),
+                          if (widget.controller != null)
+                            ValueListenableBuilder<EqPreset>(
+                              valueListenable: widget
+                                  .controller!
+                                  .audioHandler
+                                  .dsp
+                                  .presetNotifier,
+                              builder: (_, preset, _) => FilterChip(
+                                label: const Text('Classical EQ'),
+                                avatar: const Icon(Icons.graphic_eq),
+                                selected:
+                                    preset == EqPreset.classicalCompressed,
+                                onSelected: (enabled) => widget
+                                    .controller!
+                                    .audioHandler
+                                    .dsp
+                                    .setPreset(
+                                      enabled
+                                          ? EqPreset.classicalCompressed
+                                          : EqPreset.flat,
+                                    ),
+                              ),
+                            ),
                           if (!_onlyDrive && visibleUploads.isNotEmpty) ...[
                             ActionChip(
                               label: const Text('Play all'),
@@ -543,6 +578,7 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                               onPressed: () => _playUpload(
                                 visibleUploads.first,
                                 shuffle: true,
+                                embed: true,
                               ),
                             ),
                           ],
@@ -706,7 +742,11 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                           ),
                         )
                       : null,
-                  trailing: const Icon(Icons.play_arrow_rounded),
+                  trailing: IconButton(
+                    tooltip: 'Play inside EchoTube',
+                    icon: const Icon(Icons.ondemand_video_rounded),
+                    onPressed: () => _playUpload(video, embed: true),
+                  ),
                   onTap: () => _playUpload(video),
                 );
                 if (widget.reduceMotion ||
@@ -768,6 +808,8 @@ class _ClassicsPlayerState extends State<_ClassicsPlayer> {
   bool active = false;
   bool finished = false;
   bool failed = false;
+  Timer? startupTimer;
+  bool slow = false;
 
   @override
   void initState() {
@@ -778,6 +820,9 @@ class _ClassicsPlayerState extends State<_ClassicsPlayer> {
       autoPlay: true,
       startSeconds: seconds.toDouble(),
     );
+    startupTimer = Timer(const Duration(seconds: 12), () {
+      if (mounted && !active) setState(() => slow = true);
+    });
     states = player.stream.listen((state) {
       if (!mounted || finished) return;
       final meta = state.metaData;
@@ -789,7 +834,12 @@ class _ClassicsPlayerState extends State<_ClassicsPlayer> {
       } else {
         clock.stop();
       }
-      failed = state.hasError;
+      if (failed != state.hasError || (active && slow)) {
+        setState(() {
+          failed = state.hasError;
+          if (active) slow = false;
+        });
+      }
       if (state.playerState == PlayerState.ended && active && !failed) {
         _move(1, ended: true);
       }
@@ -848,16 +898,22 @@ class _ClassicsPlayerState extends State<_ClassicsPlayer> {
       automatic = ended;
       active = false;
       failed = false;
+      slow = false;
       finished = false;
       clock.reset();
       duration = 0;
       seconds = widget.prefs?.getInt(bookmark) ?? 0;
+    });
+    startupTimer?.cancel();
+    startupTimer = Timer(const Duration(seconds: 12), () {
+      if (mounted && !active) setState(() => slow = true);
     });
     player.loadVideoById(videoId: video.id, startSeconds: seconds.toDouble());
   }
 
   @override
   void dispose() {
+    startupTimer?.cancel();
     _save();
     states.cancel();
     positions.cancel();
@@ -886,6 +942,13 @@ class _ClassicsPlayerState extends State<_ClassicsPlayer> {
                 ),
               ),
               YoutubePlayer(controller: player),
+              if (failed || slow)
+                const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Text(
+                    'The embedded player could not start. Use Watch on YouTube below to play the original recording.',
+                  ),
+                ),
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [

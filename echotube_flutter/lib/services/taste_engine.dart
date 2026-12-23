@@ -409,6 +409,7 @@ class TasteEngine {
 
   TasteProfile buildProfile(
     List<Song> library, {
+    List<String> favoriteArtists = const [],
     List<ListeningContextEvent> contextEvents = const [],
     DateTime? now,
     Song? currentSong,
@@ -454,6 +455,12 @@ class TasteEngine {
       }
     }
 
+    for (final artist in favoriteArtists) {
+      final key = artist.trim().toLowerCase();
+      if (key.isEmpty) continue;
+      artistDisplay[key] = artist.trim();
+      artistScores[key] = 8;
+    }
     for (final song in library) {
       if (song.isRemoved) continue;
       var w = 0.0;
@@ -714,6 +721,7 @@ class TasteEngine {
   /// [contextEvents]) to discover new songs NOT already in [allExistingSongs].
   Future<List<DiscoveredRecommendation>> discoverNewSongs({
     required List<Song> allExistingSongs,
+    List<String> favoriteArtists = const [],
     Song? currentSong,
     List<ListeningContextEvent> contextEvents = const [],
     DateTime? now,
@@ -724,6 +732,7 @@ class TasteEngine {
     final visibleLibrary = allExistingSongs.where((s) => !s.isRemoved).toList();
     final profile = buildProfile(
       visibleLibrary,
+      favoriteArtists: favoriteArtists,
       currentSong: currentSong,
       contextEvents: contextEvents,
       now: now,
@@ -844,17 +853,29 @@ class TasteEngine {
     final personalized = queries
         .where((q) => profile.topArtists.contains(q.query))
         .toList();
+    final preferred = [
+      for (final artist in favoriteArtists)
+        (query: artist, reason: 'From your favorite artists', category: profile.dominantCategory),
+    ];
     final ordered = [
+      ...preferred,
       ...personalized,
       ...queries.where((q) => !personalized.contains(q)),
     ];
-    for (final q in ordered.take(5)) {
+    final queried = <String>{};
+    final perArtist = favoriteArtists.isEmpty ? 4 : (limit ~/ favoriteArtists.length).clamp(1, 4);
+    for (final q in ordered.where((q) => queried.add(q.query.toLowerCase())).take(5 + favoriteArtists.length)) {
       if (discovered.length >= limit) break;
       try {
         final results = await service.searchSongs(q.query, limit: 10);
         var accepted = 0;
         for (final track in results) {
-          if (discovered.length >= limit || accepted >= 4) break;
+          if (discovered.length >= limit || accepted >= perArtist) break;
+          if (track.downloadUrls.isEmpty) continue;
+          if (favoriteArtists.contains(q.query) &&
+              !track.artist.toLowerCase().contains(q.query.toLowerCase())) {
+            continue;
+          }
           final key = Song.computeKey(track.title, track.artist);
           if (!seenKeys.add(key)) continue;
 

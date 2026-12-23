@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'data/database_helper.dart';
 import 'screens/home_screen.dart';
+import 'screens/favorite_artists_screen.dart';
 import 'screens/library_screen.dart';
 import 'screens/now_playing_screen.dart';
 import 'screens/search_screen.dart';
@@ -120,6 +121,13 @@ class _EchoTubeShellState extends State<_EchoTubeShell> {
     return ListenableBuilder(
       listenable: widget.controller,
       builder: (context, _) {
+        if (!widget.controller.isLoading && widget.controller.needsArtistSetup) {
+          return FavoriteArtistsScreen(
+            library: widget.controller.songs,
+            initial: widget.controller.favoriteArtists,
+            onSave: widget.controller.saveFavoriteArtists,
+          );
+        }
         return Stack(
           children: [
             Scaffold(

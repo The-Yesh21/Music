@@ -45,6 +45,10 @@ class EchoTubeAudioHandler extends BaseAudioHandler
   int _autoSkipCount = 0;
   bool _telemetryFlushedForCurrentSong = false;
   List<Song> Function()? recommendedQueue;
+  List<Song> Function(List<Song> candidates, Song? current)? rankUpcoming;
+  ListeningContextEvent? latestListeningEvent;
+  PlaybackSource _queueSource = PlaybackSource.library;
+  PlaybackSource _playbackSource = PlaybackSource.library;
   bool _adaptiveQueue = false;
   bool _automatic = false;
   bool _manualReplay = false;
@@ -87,6 +91,9 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     _playbackEventSub = _player.playbackEventStream.listen(
       (_) => _broadcastPlaybackState(),
       onError: (Object error, StackTrace _) {
+        if (_sourceReadyForTelemetry) {
+          _flushListenTelemetry(PlaybackEndReason.error);
+        }
         errorNotifier.value = error.toString();
       },
     );
@@ -117,10 +124,15 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     int startIndex = 0,
     bool automatic = false,
     bool shuffle = false,
+    PlaybackSource source = PlaybackSource.library,
   }) async {
     if (songs.isEmpty) return;
 
-    _adaptiveQueue = automatic;
+    _adaptiveQueue =
+        source == PlaybackSource.recommendation ||
+        source == PlaybackSource.search ||
+        (automatic && source != PlaybackSource.peaceful);
+    _queueSource = source;
     _originalQueue = List<Song>.unmodifiable(songs);
     isShuffleNotifier.value = shuffle;
 
@@ -140,11 +152,7 @@ class EchoTubeAudioHandler extends BaseAudioHandler
 
     final current = currentSongNotifier.value;
     if (current != null) {
-      _flushListenTelemetry(
-        completed: false,
-        isErrorSkip: false,
-        skipped: _player.playing,
-      );
+      _flushListenTelemetry(PlaybackEndReason.replaced);
     }
 
     _setQueue(activeQueue);
@@ -152,7 +160,11 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     await _loadAndPlayAtIndex(targetIndex, automatic: automatic);
   }
 
-  Future<void> playSong(Song song, {List<Song>? contextQueue}) async {
+  Future<void> playSong(
+    Song song, {
+    List<Song>? contextQueue,
+    PlaybackSource source = PlaybackSource.library,
+  }) async {
     if (contextQueue != null && contextQueue.isNotEmpty) {
       final idx = contextQueue.indexWhere((s) => s.songKey == song.songKey);
       if (idx >= 0) {
@@ -160,6 +172,7 @@ class EchoTubeAudioHandler extends BaseAudioHandler
           contextQueue,
           startIndex: idx,
           shuffle: isShuffleNotifier.value,
+          source: source,
         );
         return;
       }
@@ -169,17 +182,18 @@ class EchoTubeAudioHandler extends BaseAudioHandler
       (s) => s.songKey == song.songKey,
     );
     if (existingIdx >= 0) {
-      _flushListenTelemetry(
-        completed: false,
-        isErrorSkip: false,
-        skipped: _player.playing,
-      );
+      _flushListenTelemetry(PlaybackEndReason.replaced);
       _autoSkipCount = 0;
-      await _loadAndPlayAtIndex(existingIdx);
+      await _loadAndPlayAtIndex(existingIdx, source: source);
       return;
     }
 
-    await playQueue(<Song>[song], startIndex: 0, shuffle: false);
+    await playQueue(
+      <Song>[song],
+      startIndex: 0,
+      shuffle: false,
+      source: source,
+    );
   }
 
   Future<void> setQuality(AudioQuality quality) async {
@@ -269,6 +283,14 @@ class EchoTubeAudioHandler extends BaseAudioHandler
   @override
   Future<void> play() async {
     await _restoreVolumeIfNeeded();
+    if (_telemetryFlushedForCurrentSong &&
+        _player.processingState == ProcessingState.ready &&
+        currentSongNotifier.value != null) {
+      _telemetryFlushedForCurrentSong = false;
+      _sourceReadyForTelemetry = true;
+      _automatic = false;
+      _listeningTime.reset();
+    }
     return _player.play();
   }
 
@@ -328,7 +350,11 @@ class EchoTubeAudioHandler extends BaseAudioHandler
         return false;
       }
 
+      final playbackGeneration = _loadGeneration;
       await _player.pause();
+      if (playbackGeneration == _loadGeneration) {
+        _flushListenTelemetry(PlaybackEndReason.sleepTimer);
+      }
       await _restoreVolumeIfNeeded();
       _broadcastPlaybackState();
       return true;
@@ -348,15 +374,12 @@ class EchoTubeAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> skipToNext({bool fromAutoplay = false}) async {
+    if (queueNotifier.value.isEmpty) return;
+    if (!fromAutoplay) _flushListenTelemetry(PlaybackEndReason.skipped);
+    refreshAdaptiveQueue();
     final q = queueNotifier.value;
-    if (q.isEmpty) return;
 
     if (!fromAutoplay) {
-      _flushListenTelemetry(
-        completed: false,
-        isErrorSkip: false,
-        skipped: _player.playing,
-      );
       final nextIndex = (_currentIndex + 1) % q.length;
       await _loadAndPlayAtIndex(nextIndex);
       return;
@@ -375,7 +398,11 @@ class EchoTubeAudioHandler extends BaseAudioHandler
           )
           .toList();
       if (next != null && next.isNotEmpty) {
-        await playQueue(next, automatic: true);
+        await playQueue(
+          next,
+          automatic: true,
+          source: PlaybackSource.recommendation,
+        );
         return;
       }
     }
@@ -407,11 +434,7 @@ class EchoTubeAudioHandler extends BaseAudioHandler
       return;
     }
 
-    _flushListenTelemetry(
-      completed: false,
-      isErrorSkip: false,
-      skipped: _player.playing,
-    );
+    _flushListenTelemetry(PlaybackEndReason.skipped);
     final prevIndex = (_currentIndex - 1 + q.length) % q.length;
     await _loadAndPlayAtIndex(prevIndex);
   }
@@ -421,7 +444,7 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     _fadeGeneration++;
     _loadGeneration++;
     isResolvingNotifier.value = false;
-    _flushListenTelemetry(completed: false, isErrorSkip: false, skipped: false);
+    _flushListenTelemetry(PlaybackEndReason.stopped);
     await _player.stop();
     await _restoreVolumeIfNeeded();
     _broadcastPlaybackState();
@@ -448,41 +471,42 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     }
     if (_sourceReadyForTelemetry &&
         state.processingState == ProcessingState.completed) {
-      _flushListenTelemetry(completed: true, isErrorSkip: false);
+      _flushListenTelemetry(PlaybackEndReason.completed);
       if (isAutoplayNotifier.value) {
         unawaited(skipToNext(fromAutoplay: true));
       }
     }
   }
 
-  void _flushListenTelemetry({
-    required bool completed,
-    required bool isErrorSkip,
-    bool skipped = false,
-  }) {
+  void _flushListenTelemetry(PlaybackEndReason reason) {
     if (_telemetryFlushedForCurrentSong) return;
     _telemetryFlushedForCurrentSong = true;
     _sourceReadyForTelemetry = false;
     _listeningTime.stop();
 
     final current = currentSongNotifier.value;
-    if (current == null || isErrorSkip) return;
+    if (current == null) return;
 
     final listenedMs = _listeningTime.elapsedMilliseconds;
-    if (listenedMs < 500 && !completed) return;
+    final completed = reason == PlaybackEndReason.completed;
+    if (listenedMs < 500 && !completed && reason != PlaybackEndReason.error) {
+      return;
+    }
 
     final durationMs = _player.duration?.inMilliseconds ?? 0;
-    final score = TasteEngine.listenScore(
-      listenedMs: listenedMs,
-      durationMs: durationMs,
-      skipped: skipped,
-      automatic: _automatic,
-      replay: _manualReplay,
-    );
-    final isEarlySkip = score < 0;
-    final isFullPlay = durationMs > 0
-        ? listenedMs >= durationMs * .8
-        : completed;
+    final skipped = reason == PlaybackEndReason.skipped;
+    final isEarlySkip =
+        skipped &&
+        TasteEngine.listenScore(
+              listenedMs: listenedMs,
+              durationMs: durationMs,
+              skipped: true,
+            ) <
+            0;
+    final isFullPlay =
+        reason != PlaybackEndReason.error &&
+        reason != PlaybackEndReason.sleepTimer &&
+        (durationMs > 0 ? listenedMs >= durationMs * .8 : completed);
     final now = DateTime.now();
     final event = ListeningContextEvent(
       songKey: current.songKey,
@@ -491,11 +515,13 @@ class EchoTubeAudioHandler extends BaseAudioHandler
       listenedMs: listenedMs,
       durationMs: durationMs,
       automatic: _automatic,
-      preference: score,
+      source: _playbackSource,
+      endReason: reason,
       wasEarlySkip: isEarlySkip,
       wasRepeat: _manualReplay,
       playedAt: now.millisecondsSinceEpoch,
     );
+    latestListeningEvent = event;
     unawaited(
       db
           .recordListenOutcome(
@@ -518,7 +544,41 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     _updateSongInQueue(updated);
   }
 
-  Future<void> _loadAndPlayAtIndex(int index, {bool automatic = false}) async {
+  void refreshAdaptiveQueue() {
+    final rank = rankUpcoming;
+    final q = queueNotifier.value;
+    if (!_adaptiveQueue ||
+        isShuffleNotifier.value ||
+        rank == null ||
+        _currentIndex < 0 ||
+        _currentIndex + 2 >= q.length) {
+      return;
+    }
+    final tail = q.skip(_currentIndex + 1).toList();
+    final ranked = rank(tail, currentSongNotifier.value);
+    if (listEquals(tail, ranked)) return;
+    _setQueue([...q.take(_currentIndex + 1), ...ranked]);
+  }
+
+  Future<void> playQueuedSong(int index) async {
+    final songs = queueNotifier.value;
+    if (index < 0 || index >= songs.length) return;
+    final song = songs[index];
+    await db.insertSongIfMissing(song);
+    final target = queueNotifier.value.indexWhere(
+      (queued) => queued.songKey == song.songKey,
+    );
+    if (target < 0) return;
+    _flushListenTelemetry(PlaybackEndReason.replaced);
+    _autoSkipCount = 0;
+    await _loadAndPlayAtIndex(target);
+  }
+
+  Future<void> _loadAndPlayAtIndex(
+    int index, {
+    bool automatic = false,
+    PlaybackSource? source,
+  }) async {
     final q = queueNotifier.value;
     if (index < 0 || index >= q.length) return;
 
@@ -532,9 +592,15 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     _currentIndex = index;
     var song = q[index];
     _automatic = automatic;
+    _playbackSource =
+        (song.songKey.startsWith('essential_classics::') ||
+            song.songKey.startsWith('gdrive::'))
+        ? PlaybackSource.peaceful
+        : source ?? _queueSource;
     _manualReplay =
         !automatic && currentSongNotifier.value?.songKey == song.songKey;
     currentSongNotifier.value = song;
+    refreshAdaptiveQueue();
     errorNotifier.value = null;
     mediaItem.add(_toMediaItem(song));
     _broadcastPlaybackState();
@@ -651,8 +717,8 @@ class EchoTubeAudioHandler extends BaseAudioHandler
       if (generation != _loadGeneration) return;
       isResolvingNotifier.value = false;
       _autoSkipCount += 1;
+      _flushListenTelemetry(PlaybackEndReason.error);
       if (_autoSkipCount <= _maxAutoSkipFailures && q.length > 1) {
-        _flushListenTelemetry(completed: false, isErrorSkip: true);
         final nextIndex = (_currentIndex + 1) % q.length;
         await _loadAndPlayAtIndex(nextIndex, automatic: true);
       } else {

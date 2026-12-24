@@ -1177,7 +1177,7 @@ class _BottomActions extends StatelessWidget {
                                     ),
                                   ),
                                   onTap: () {
-                                    controller.playSong(item, queue: queue);
+                                    handler.playQueuedSong(index);
                                     Navigator.of(ctx).pop();
                                   },
                                 );

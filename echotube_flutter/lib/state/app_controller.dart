@@ -51,6 +51,56 @@ class AppController extends ChangeNotifier {
 
   List<Song> _songs = const [];
   List<ListeningContextEvent> _contextEvents = const [];
+  bool excludePeacefulFromTaste = false;
+  static const _peacefulTastePref = 'exclude_peaceful_from_taste';
+
+  List<ListeningContextEvent> get _tasteEvents => excludePeacefulFromTaste
+      ? _contextEvents.where((event) => !event.isPeaceful).toList()
+      : _contextEvents;
+
+  static bool _isPeacefulSong(Song song) =>
+      song.songKey.startsWith('essential_classics::') ||
+      song.songKey.startsWith('gdrive::');
+
+  List<Song> get _tasteLibrary => excludePeacefulFromTaste
+      ? _songs.where((song) => !_isPeacefulSong(song)).toList()
+      : _songs;
+
+  Future<void> setExcludePeacefulFromTaste(bool exclude) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_peacefulTastePref, exclude);
+    excludePeacefulFromTaste = exclude;
+    _sessionWalkInStack = const [];
+    _recomputeRecommendations();
+    audioHandler.refreshAdaptiveQueue();
+    notifyListeners();
+    unawaited(refreshDiscovery());
+  }
+
+  List<Song> _rankUpcoming(List<Song> candidates, Song? current) {
+    final events = _tasteEvents;
+    final latest = audioHandler.latestListeningEvent;
+    final includeLatest =
+        latest != null &&
+        (!excludePeacefulFromTaste || !latest.isPeaceful) &&
+        !events.any(
+          (event) =>
+              event.songKey == latest.songKey &&
+              event.playedAt == latest.playedAt,
+        );
+    return TasteEngine.instance.rankUpNext(
+      candidates,
+      library: _tasteLibrary,
+      currentSong:
+          excludePeacefulFromTaste &&
+              current != null &&
+              _isPeacefulSong(current)
+          ? null
+          : current,
+      events: [if (includeLatest) latest, ...events],
+    );
+  }
+
   bool _isLoading = true;
   bool needsArtistSetup = false;
   List<String> favoriteArtists = const [];
@@ -75,7 +125,12 @@ class AppController extends ChangeNotifier {
       notifyListeners();
       if (queue.isNotEmpty) {
         unawaited(
-          audioHandler.playQueue(queue, shuffle: false, automatic: true),
+          audioHandler.playQueue(
+            queue,
+            shuffle: false,
+            automatic: true,
+            source: PlaybackSource.recommendation,
+          ),
         );
       } else if (artists.isNotEmpty || moods.isNotEmpty) {
         audioHandler.errorNotifier.value =
@@ -228,6 +283,7 @@ class AppController extends ChangeNotifier {
       var taken = 0;
       for (final s in copy) {
         if (stack.length >= 18 || taken >= maxTake) return;
+        if (excludePeacefulFromTaste && _isPeacefulSong(s)) continue;
         if (s.earlySkipCount >= 2 ||
             (s.earlySkipCount > s.fullPlayCount && !s.isLiked)) {
           continue;
@@ -292,6 +348,7 @@ class AppController extends ChangeNotifier {
 
     try {
       final prefs = await SharedPreferences.getInstance();
+      excludePeacefulFromTaste = prefs.getBool(_peacefulTastePref) ?? false;
       favoriteArtists = prefs.getStringList('favorite_artists_v1') ?? const [];
       favoriteMoods = prefs.getStringList('favorite_moods_v2') ?? const [];
       needsArtistSetup = prefs.getBool('taste_onboarding_v2') != true;
@@ -317,6 +374,7 @@ class AppController extends ChangeNotifier {
     audioHandler.historyRevision.addListener(_onHistoryChanged);
     audioHandler.recommendedQueue = () =>
         _recommendedLibrary.map((r) => r.song).toList();
+    audioHandler.rankUpcoming = _rankUpcoming;
     if (!needsArtistSetup && audioHandler.currentSongNotifier.value == null) {
       unawaited(_startPersonalizedPlayback());
     }
@@ -331,7 +389,12 @@ class AppController extends ChangeNotifier {
         ? walkInStackSongs
         : await _onboardingQueue();
     if (audioHandler.currentSongNotifier.value == null && queue.isNotEmpty) {
-      await audioHandler.playQueue(queue, shuffle: false, automatic: true);
+      await audioHandler.playQueue(
+        queue,
+        shuffle: false,
+        automatic: true,
+        source: PlaybackSource.recommendation,
+      );
     }
   }
 
@@ -347,26 +410,25 @@ class AppController extends ChangeNotifier {
 
   void _recomputeRecommendations() {
     final currentSong = audioHandler.currentSongNotifier.value;
+    final library = _tasteLibrary;
+    final events = _tasteEvents;
     final profile = TasteEngine.instance.buildProfile(
-      _songs,
+      library,
       favoriteArtists: favoriteArtists,
       favoriteMoods: favoriteMoods,
-      currentSong: currentSong,
-      contextEvents: _contextEvents,
+      contextEvents: events,
     );
     _topArtists = profile.topArtists;
     _topGenres = profile.topGenres;
     _recommendedLibrary = TasteEngine.instance.recommendFromLibrary(
-      _songs,
-      currentSong: currentSong,
+      library.where((song) => song.songKey != currentSong?.songKey).toList(),
       tasteProfile: profile,
-      contextEvents: _contextEvents,
+      contextEvents: events,
       limit: 15,
     );
     _timeOfDayRecommendations = TasteEngine.instance.recommendForTimeOfDay(
-      _songs,
-      contextEvents: _contextEvents,
-      currentSong: currentSong,
+      library,
+      contextEvents: events,
       limit: 15,
     );
     _emotionCollections = TasteEngine.instance.segregateByEmotion(_songs);
@@ -386,11 +448,18 @@ class AppController extends ChangeNotifier {
     try {
       final all = await db.getAllSongs(includeRemoved: true);
       final results = await TasteEngine.instance.discoverNewSongs(
-        allExistingSongs: all,
+        allExistingSongs: excludePeacefulFromTaste
+            ? all
+                  .map(
+                    (song) => _isPeacefulSong(song)
+                        ? song.copyWith(isRemoved: true)
+                        : song,
+                  )
+                  .toList()
+            : all,
         favoriteArtists: favoriteArtists,
         favoriteMoods: favoriteMoods,
-        currentSong: audioHandler.currentSongNotifier.value,
-        contextEvents: _contextEvents,
+        contextEvents: _tasteEvents,
         limit: 15,
       );
       _discoveredRecommendations = results;
@@ -427,12 +496,20 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> playSong(Song song, {List<Song>? queue}) async {
+  Future<void> playSong(
+    Song song, {
+    List<Song>? queue,
+    PlaybackSource source = PlaybackSource.library,
+  }) async {
     final targetQueue = (queue != null && queue.isNotEmpty)
         ? queue
         : <Song>[song];
     await db.insertSongIfMissing(song);
-    await audioHandler.playSong(song, contextQueue: targetQueue);
+    await audioHandler.playSong(
+      song,
+      contextQueue: targetQueue,
+      source: source,
+    );
   }
 
   Future<void> playCategory(String category, {bool shuffle = false}) async {
@@ -459,10 +536,14 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> playSongsList(List<Song> list, {bool shuffle = false}) async {
+  Future<void> playSongsList(
+    List<Song> list, {
+    bool shuffle = false,
+    PlaybackSource source = PlaybackSource.library,
+  }) async {
     final copy = List<Song>.from(list);
     if (copy.isEmpty) return;
-    await audioHandler.playQueue(copy, shuffle: shuffle);
+    await audioHandler.playQueue(copy, shuffle: shuffle, source: source);
     await _reloadFromDb();
     notifyListeners();
   }
@@ -549,9 +630,9 @@ class AppController extends ChangeNotifier {
   /// queue immediately after playing a searched [seed].
   List<Song> buildSimilarLibraryQueue(Song seed, {int limit = 20}) {
     final ranked = TasteEngine.instance.recommendFromLibrary(
-      _songs,
+      _tasteLibrary,
       currentSong: seed,
-      contextEvents: _contextEvents,
+      contextEvents: _tasteEvents,
       limit: limit,
     );
     final result = <Song>[for (final rec in ranked) rec.song];
@@ -559,7 +640,7 @@ class AppController extends ChangeNotifier {
 
     if (result.length < limit) {
       final seedEmotion = TasteEngine.instance.classifyEmotion(seed);
-      for (final s in _songs) {
+      for (final s in _tasteLibrary) {
         if (result.length >= limit) break;
         if (s.isRemoved || seenKeys.contains(s.songKey)) continue;
         if (s.earlySkipCount >= 2 || frequencyStatusFor(s).isCapped) continue;
@@ -607,6 +688,7 @@ class AppController extends ChangeNotifier {
       <Song>[seed, ...similar],
       startIndex: 0,
       shuffle: false,
+      source: PlaybackSource.search,
     );
     return similar.length;
   }
@@ -770,6 +852,7 @@ class AppController extends ChangeNotifier {
   void dispose() {
     audioHandler.currentSongNotifier.removeListener(_onCurrentSongChanged);
     audioHandler.recommendedQueue = null;
+    audioHandler.rankUpcoming = null;
     audioHandler.historyRevision.removeListener(_onHistoryChanged);
     sleepTimer.dispose();
     themeNotifier.dispose();

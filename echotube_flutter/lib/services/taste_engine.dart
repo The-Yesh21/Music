@@ -216,18 +216,7 @@ class TasteEngine {
     DateTime? now,
   }) {
     final nowMs = (now ?? DateTime.now()).millisecondsSinceEpoch;
-    var recent24h = 0;
-    for (final ev in contextEvents) {
-      if (ev.songKey == song.songKey && (nowMs - ev.playedAt) <= _dayMs) {
-        recent24h += 1;
-      }
-    }
-    if (recent24h == 0 &&
-        song.lastPlayedAt != null &&
-        (nowMs - song.lastPlayedAt!) <= _dayMs &&
-        song.playCount > 0) {
-      recent24h = song.playCount.clamp(1, maxRepeatsPerWindow);
-    }
+    final recent24h = _countRecent24hPlays(song, contextEvents, nowMs);
 
     final isCapped = recent24h >= maxRepeatsPerWindow;
     final needsCooldown = isCapped || song.playCount > maxRepeatsPerWindow;
@@ -278,12 +267,17 @@ class TasteEngine {
     int nowMs,
   ) {
     var count = 0;
+    var hasRecentHistory = false;
     for (final ev in contextEvents) {
       if (ev.songKey == song.songKey && (nowMs - ev.playedAt) <= _dayMs) {
-        count += 1;
+        hasRecentHistory = true;
+        if (ev.endReason != PlaybackEndReason.error &&
+            ev.endReason != PlaybackEndReason.sleepTimer) {
+          count += 1;
+        }
       }
     }
-    if (count == 0 &&
+    if (!hasRecentHistory &&
         song.lastPlayedAt != null &&
         (nowMs - song.lastPlayedAt!) <= _dayMs &&
         song.playCount > 0) {
@@ -318,7 +312,10 @@ class TasteEngine {
       final recencyDecay = (nowMs - ev.playedAt) <= weekMs ? 1.0 : 0.65;
 
       var delta = 0.0;
-      if (ev.preference != null) {
+      if (ev.endReason != PlaybackEndReason.legacy) {
+        final days = (nowMs - ev.playedAt).clamp(0, 365 * _dayMs) / _dayMs;
+        delta = playbackPreference(ev) / (1 + days / 14);
+      } else if (ev.preference != null) {
         final days = (nowMs - ev.playedAt).clamp(0, 365 * _dayMs) / _dayMs;
         delta = ev.preference! / (1 + days / 14);
       } else if (ev.wasEarlySkip) {
@@ -405,6 +402,115 @@ class TasteEngine {
     }
     if (score > 0 && replay && !automatic) score += 6;
     return automatic && score > 0 ? score * .65 : score;
+  }
+
+  static double playbackPreference(ListeningContextEvent event) {
+    switch (event.endReason) {
+      case PlaybackEndReason.error:
+      case PlaybackEndReason.sleepTimer:
+        return 0;
+      case PlaybackEndReason.legacy:
+        return event.preference ??
+            listenScore(
+              listenedMs: event.listenedMs,
+              durationMs: event.durationMs,
+              skipped: event.wasEarlySkip,
+              automatic: event.automatic,
+              replay: event.wasRepeat,
+            );
+      default:
+        final score = listenScore(
+          listenedMs: event.listenedMs,
+          durationMs: event.durationMs,
+          skipped: event.endReason == PlaybackEndReason.skipped,
+          automatic: event.automatic,
+          replay: event.wasRepeat,
+        );
+        final sourceWeight = switch (event.source) {
+          PlaybackSource.search => 1.15,
+          PlaybackSource.recommendation => .85,
+          PlaybackSource.peaceful => .5,
+          _ => 1.0,
+        };
+        if (score < 0) {
+          return score * sourceWeight * (event.automatic ? .4 : .65);
+        }
+        if (event.endReason == PlaybackEndReason.replaced ||
+            event.endReason == PlaybackEndReason.stopped) {
+          return score * sourceWeight * .5;
+        }
+        return score * sourceWeight;
+    }
+  }
+
+  /// Rank an adaptive queue for the current session using recent plays and skips.
+  List<Song> rankUpNext(
+    List<Song> candidates, {
+    required List<Song> library,
+    required List<ListeningContextEvent> events,
+    Song? currentSong,
+    DateTime? now,
+  }) {
+    final cutoff = (now ?? DateTime.now())
+        .subtract(const Duration(minutes: 45))
+        .millisecondsSinceEpoch;
+    final recent = events.where((event) => event.playedAt >= cutoff).toList()
+      ..sort((a, b) => b.playedAt.compareTo(a.playedAt));
+    final signals = recent
+        .where((event) => playbackPreference(event) != 0)
+        .take(12)
+        .toList();
+    final byKey = {
+      for (final song in [...library, ...candidates]) song.songKey: song,
+    };
+    if (currentSong != null) byKey[currentSong.songKey] = currentSong;
+
+    double similarity(Song a, Song b) {
+      final artists = a.artist
+          .toLowerCase()
+          .split(',')
+          .map((name) => name.trim())
+          .toSet();
+      final sharedArtist = b.artist
+          .toLowerCase()
+          .split(',')
+          .any(
+            (name) =>
+                name.trim().isNotEmpty &&
+                name.trim() != 'unknown artist' &&
+                artists.contains(name.trim()),
+          );
+      return (sharedArtist ? 2.0 : 0.0) +
+          (a.genre.isNotEmpty && a.genre.toLowerCase() == b.genre.toLowerCase()
+              ? 1.0
+              : 0.0) +
+          (a.category == b.category ? .75 : 0.0);
+    }
+
+    final lastOutcome = recent
+        .where((event) => event.songKey == currentSong?.songKey)
+        .firstOrNull;
+    final useSeed =
+        currentSong != null &&
+        (lastOutcome == null || playbackPreference(lastOutcome) > 0);
+    final ranked =
+        candidates.indexed.map((entry) {
+          final (index, song) = entry;
+          var score = useSeed ? similarity(currentSong, song) : 0.0;
+          for (final (offset, event) in signals.indexed) {
+            final previous = byKey[event.songKey];
+            if (previous == null) continue;
+            final affinity = song.songKey == event.songKey
+                ? 3.0
+                : similarity(previous, song);
+            score += affinity * playbackPreference(event) / (offset + 2);
+          }
+          return (song: song, score: score, index: index);
+        }).toList()..sort((a, b) {
+          final score = b.score.compareTo(a.score);
+          return score == 0 ? a.index.compareTo(b.index) : score;
+        });
+    return ranked.map((item) => item.song).toList();
   }
 
   TasteProfile buildProfile(

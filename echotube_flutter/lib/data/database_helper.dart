@@ -5,12 +5,26 @@ import 'package:sqflite/sqflite.dart';
 
 import '../models/song.dart';
 
+enum PlaybackSource { legacy, library, search, recommendation, peaceful }
+
+enum PlaybackEndReason {
+  legacy,
+  completed,
+  skipped,
+  replaced,
+  stopped,
+  sleepTimer,
+  error,
+}
+
 class ListeningContextEvent {
   const ListeningContextEvent({
     this.id,
     this.durationMs = 0,
     this.preference,
     this.automatic = false,
+    this.source = PlaybackSource.legacy,
+    this.endReason = PlaybackEndReason.legacy,
     required this.songKey,
     required this.dayPhase,
     required this.hourOfDay,
@@ -24,6 +38,12 @@ class ListeningContextEvent {
   final int durationMs;
   final double? preference;
   final bool automatic;
+  final PlaybackSource source;
+  final PlaybackEndReason endReason;
+  bool get isPeaceful =>
+      source == PlaybackSource.peaceful ||
+      songKey.startsWith('essential_classics::') ||
+      songKey.startsWith('gdrive::');
   final String songKey;
   final String dayPhase;
   final int hourOfDay;
@@ -38,6 +58,14 @@ class ListeningContextEvent {
       durationMs: map['duration_ms'] as int? ?? 0,
       preference: (map['preference'] as num?)?.toDouble(),
       automatic: map['automatic'] == 1,
+      source: PlaybackSource.values.firstWhere(
+        (value) => value.name == map['playback_source'],
+        orElse: () => PlaybackSource.legacy,
+      ),
+      endReason: PlaybackEndReason.values.firstWhere(
+        (value) => value.name == map['end_reason'],
+        orElse: () => PlaybackEndReason.legacy,
+      ),
       songKey: map['song_key'] as String,
       dayPhase: (map['day_phase'] as String?) ?? 'afternoon',
       hourOfDay: map['hour_of_day'] as int? ?? 12,
@@ -56,6 +84,8 @@ class ListeningContextEvent {
     'duration_ms': durationMs,
     'preference': preference,
     'automatic': automatic ? 1 : 0,
+    'playback_source': source.name,
+    'end_reason': endReason.name,
     'was_early_skip': wasEarlySkip ? 1 : 0,
     'was_repeat': wasRepeat ? 1 : 0,
     'played_at': playedAt,
@@ -70,7 +100,7 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._init();
 
   static const String _dbName = 'echotube.db';
-  static const int _dbVersion = 4;
+  static const int _dbVersion = 5;
   static const String songsTable = 'songs';
   static const String playEventsTable = 'play_events';
 
@@ -119,6 +149,14 @@ class DatabaseHelper {
             'ALTER TABLE $playEventsTable ADD COLUMN automatic INTEGER NOT NULL DEFAULT 0',
           );
         }
+        if (oldVersion >= 3 && oldVersion < 5) {
+          await db.execute(
+            "ALTER TABLE $playEventsTable ADD COLUMN playback_source TEXT NOT NULL DEFAULT 'legacy'",
+          );
+          await db.execute(
+            "ALTER TABLE $playEventsTable ADD COLUMN end_reason TEXT NOT NULL DEFAULT 'legacy'",
+          );
+        }
       },
     );
   }
@@ -134,6 +172,8 @@ class DatabaseHelper {
         duration_ms INTEGER NOT NULL DEFAULT 0,
         preference REAL,
         automatic INTEGER NOT NULL DEFAULT 0,
+        playback_source TEXT NOT NULL DEFAULT 'legacy',
+        end_reason TEXT NOT NULL DEFAULT 'legacy',
         was_early_skip INTEGER NOT NULL DEFAULT 0,
         was_repeat INTEGER NOT NULL DEFAULT 0,
         played_at INTEGER NOT NULL

@@ -13,6 +13,7 @@ enum PlaybackEndReason {
   legacy,
   completed,
   skipped,
+  notFeelingThis,
   replaced,
   stopped,
   sleepTimer,

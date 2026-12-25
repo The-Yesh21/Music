@@ -112,6 +112,92 @@ void main() {
       expect(affinity(14), 1.625);
     });
 
+    test('stores playback source and end reason with listening history', () async {
+      final event = ListeningContextEvent(
+        songKey: 'essential_classics::abc',
+        dayPhase: 'night',
+        hourOfDay: 23,
+        listenedMs: 65000,
+        durationMs: 300000,
+        source: PlaybackSource.peaceful,
+        endReason: PlaybackEndReason.sleepTimer,
+        wasEarlySkip: false,
+        wasRepeat: false,
+        playedAt: DateTime.now().millisecondsSinceEpoch,
+      );
+      await helper.recordContextEvent(event);
+      final stored = (await helper.getRecentContextEvents()).single;
+      expect(stored.source, PlaybackSource.peaceful);
+      expect(stored.endReason, PlaybackEndReason.sleepTimer);
+      expect(stored.isPeaceful, isTrue);
+      expect(stored.listenedMs, 65000);
+      expect(TasteEngine.playbackPreference(stored), 0);
+      final legacy = ListeningContextEvent.fromDbMap({
+        'song_key': 'gdrive::old',
+      });
+      expect(legacy.isPeaceful, isTrue);
+      expect(legacy.source, PlaybackSource.legacy);
+      expect(legacy.endReason, PlaybackEndReason.legacy);
+    });
+
+    test('source and outcomes influence profile and Up Next independently', () {
+      const seed = Song(
+        songKey: 'first::artist', title: 'First', artist: 'Artist',
+        mood: 'Happy', genre: 'Pop', category: 'Happy', createdAt: 1,
+      );
+      const similar = Song(
+        songKey: 'second::artist', title: 'Second', artist: 'Artist',
+        mood: 'Happy', genre: 'Pop', category: 'Happy', createdAt: 1,
+      );
+      const different = Song(
+        songKey: 'third::other', title: 'Third', artist: 'Other',
+        mood: 'Calm', genre: 'Ambient', category: 'Lonely', createdAt: 1,
+      );
+      final now = DateTime(2026, 12, 7, 23);
+      ListeningContextEvent outcome(
+        PlaybackEndReason reason, {
+        PlaybackSource source = PlaybackSource.search,
+        bool automatic = false,
+        int listenedMs = 90000,
+        int ageMinutes = 0,
+      }) => ListeningContextEvent(
+        songKey: seed.songKey,
+        dayPhase: 'night',
+        hourOfDay: 23,
+        listenedMs: listenedMs,
+        durationMs: 100000,
+        source: source,
+        endReason: reason,
+        automatic: automatic,
+        wasEarlySkip: reason == PlaybackEndReason.skipped,
+        wasRepeat: false,
+        playedAt: now.subtract(Duration(minutes: ageMinutes)).millisecondsSinceEpoch,
+      );
+      final engine = TasteEngine.instance;
+      final selected = outcome(PlaybackEndReason.completed);
+      final automatic = outcome(
+        PlaybackEndReason.completed,
+        source: PlaybackSource.recommendation,
+        automatic: true,
+      );
+      final skip = outcome(PlaybackEndReason.skipped, listenedMs: 6000);
+      final failure = outcome(PlaybackEndReason.error, listenedMs: 6000);
+      final old = outcome(PlaybackEndReason.completed, ageMinutes: 46);
+      double affinity(ListeningContextEvent event) => engine.buildProfile(
+        [seed], contextEvents: [event], now: now,
+      ).artistScores['artist']!;
+      Song first(ListeningContextEvent event) => engine.rankUpNext(
+        [different, similar], library: [seed], events: [event], now: now,
+      ).first;
+      expect(affinity(selected), greaterThan(affinity(automatic)));
+      expect(affinity(skip), lessThan(0));
+      expect(affinity(failure), 0);
+      expect(first(selected), similar);
+      expect(first(skip), different);
+      expect(first(failure), different);
+      expect(first(old), different);
+    });
+
     test('records play_events and ranks repeats above <30s skips', () async {
       const repeatSong = Song(
         songKey: 'late night::chill artist',
@@ -451,9 +537,9 @@ void main() {
       expect(all.first.pendingSync, isTrue);
 
       // Removing hides it from getAllSongs(); un-marking restores it intact.
-      await helper.markRemoved(updated.songKey, true);
+      await helper.setRecordingRemoved(updated, true);
       expect(await helper.getAllSongs(), isEmpty);
-      await helper.markRemoved(updated.songKey, false);
+      await helper.setRecordingRemoved(updated, false);
       final restored = await helper.getAllSongs();
       expect(restored.length, 1);
       expect(restored.first.songKey, updated.songKey);

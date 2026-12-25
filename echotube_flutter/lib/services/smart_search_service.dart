@@ -3,15 +3,13 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../models/song.dart';
+import '../models/song_identity.dart';
 import 'jiosaavn_service.dart';
 import 'lyric_search_service.dart';
 import 'youtube_playlist_service.dart';
 
 class SmartSearchResult {
-  const SmartSearchResult({
-    required this.track,
-    required this.sourceLabel,
-  });
+  const SmartSearchResult({required this.track, required this.sourceLabel});
 
   final JioSaavnTrack track;
   final String sourceLabel;
@@ -42,12 +40,14 @@ class SmartSearchService {
 
     final results = <SmartSearchResult>[];
     final seenKeys = <String>{};
+    final identities = <SongIdentity>[];
 
     void addResult(JioSaavnTrack track, String label) {
       final key = Song.computeKey(track.title, track.artist);
-      if (seenKeys.add(key)) {
-        results.add(SmartSearchResult(track: track, sourceLabel: label));
-      }
+      final identity = SongIdentity(track.toSong('Happy'));
+      if (!seenKeys.add(key) || identities.any(identity.matches)) return;
+      identities.add(identity);
+      results.add(SmartSearchResult(track: track, sourceLabel: label));
     }
 
     // 1) Instant local library matches that already have stream URLs.
@@ -75,8 +75,10 @@ class SmartSearchService {
     }
 
     // 2) Direct JioSaavn search.
-    final direct =
-        await JioSaavnService.instance.searchSongs(trimmed, limit: 12);
+    final direct = await JioSaavnService.instance.searchSongs(
+      trimmed,
+      limit: 12,
+    );
     for (final t in direct) {
       addResult(t, 'Direct Match');
     }
@@ -87,8 +89,9 @@ class SmartSearchService {
     if (wordCount >= 2 || direct.length < 5) {
       if (wordCount >= 2) {
         try {
-          final lyricHits =
-              await LyricSearchService.instance.searchByLyrics(trimmed);
+          final lyricHits = await LyricSearchService.instance.searchByLyrics(
+            trimmed,
+          );
           for (final hit in lyricHits.take(4)) {
             final key = Song.computeKey(hit.title, hit.artist);
             if (seenKeys.contains(key)) continue;
@@ -149,13 +152,13 @@ class SmartSearchService {
     if (query.isEmpty) return const [];
 
     final results = <SmartSearchResult>[];
-    final seenKeys = <String>{};
+    final identities = <SongIdentity>[];
 
     void addResult(JioSaavnTrack track, String label) {
-      final key = Song.computeKey(track.title, track.artist);
-      if (seenKeys.add(key)) {
-        results.add(SmartSearchResult(track: track, sourceLabel: label));
-      }
+      final identity = SongIdentity(track.toSong('Happy'));
+      if (identities.any(identity.matches)) return;
+      identities.add(identity);
+      results.add(SmartSearchResult(track: track, sourceLabel: label));
     }
 
     final lowerTitle = title.trim().toLowerCase();
@@ -183,8 +186,10 @@ class SmartSearchService {
       addResult(track, sourceLabel);
     }
     if (results.isEmpty && title.trim().isNotEmpty) {
-      final byTitle =
-          await JioSaavnService.instance.searchSongs(title.trim(), limit: 5);
+      final byTitle = await JioSaavnService.instance.searchSongs(
+        title.trim(),
+        limit: 5,
+      );
       for (final track in byTitle) {
         addResult(track, sourceLabel);
       }
@@ -195,7 +200,8 @@ class SmartSearchService {
   Future<List<({String title, String artist})>> _searchYouTubeVideos(
     String query,
   ) async {
-    final searchQ = query.toLowerCase().contains('song') ||
+    final searchQ =
+        query.toLowerCase().contains('song') ||
             query.toLowerCase().contains('lyrics')
         ? query
         : '$query song';
@@ -260,8 +266,10 @@ class SmartSearchService {
       final rawTitle = _readRuns(r['title']);
       if (rawTitle.isEmpty) continue;
       final rawChannel = _readRuns(r['ownerText'] ?? r['longBylineText']);
-      final cleaned =
-          YouTubePlaylistService.cleanTitleAndArtist(rawTitle, rawChannel);
+      final cleaned = YouTubePlaylistService.cleanTitleAndArtist(
+        rawTitle,
+        rawChannel,
+      );
       final key = Song.computeKey(cleaned.title, cleaned.artist);
       if (seen.add(key)) {
         out.add(cleaned);

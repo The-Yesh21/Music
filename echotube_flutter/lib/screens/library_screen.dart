@@ -404,21 +404,7 @@ class _LibrarySongTile extends StatelessWidget {
             tooltip: song.isLiked ? 'Unlike' : 'Like',
           ),
           IconButton(
-            onPressed: () async {
-              await controller.removeSong(song);
-              if (!context.mounted) return;
-              ScaffoldMessenger.of(context)
-                ..hideCurrentSnackBar()
-                ..showSnackBar(
-                  SnackBar(
-                    content: Text('Removed "${song.title}" from ${song.category}'),
-                    action: SnackBarAction(
-                      label: 'UNDO',
-                      onPressed: () => controller.restoreSong(song),
-                    ),
-                  ),
-                );
-            },
+            onPressed: () => _removeFromLibrary(context),
             visualDensity: VisualDensity.compact,
             constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
             padding: EdgeInsets.zero,
@@ -440,23 +426,7 @@ class _LibrarySongTile extends StatelessWidget {
             onSelected: (action) {
               switch (action) {
                 case 'play_next':
-                  final currentQueue =
-                      List<Song>.from(controller.audioHandler.queueNotifier.value);
-                  final current =
-                      controller.audioHandler.currentSongNotifier.value;
-                  if (current == null) {
-                    controller.playSong(song);
-                  } else {
-                    final idx = currentQueue
-                        .indexWhere((s) => s.songKey == current.songKey);
-                    final insertAt = idx >= 0 ? idx + 1 : currentQueue.length;
-                    currentQueue.removeWhere((s) => s.songKey == song.songKey);
-                    currentQueue.insert(
-                      insertAt.clamp(0, currentQueue.length),
-                      song,
-                    );
-                    controller.audioHandler.queueNotifier.value = currentQueue;
-                  }
+                  controller.audioHandler.queueAsNext(song);
                 case 'download':
                   if (song.isDownloaded) {
                     controller.deleteDownload(song);
@@ -464,7 +434,7 @@ class _LibrarySongTile extends StatelessWidget {
                     controller.downloadSong(song);
                   }
                 case 'remove':
-                  controller.removeSong(song);
+                  _removeFromLibrary(context);
               }
             },
             itemBuilder: (_) => [
@@ -487,6 +457,23 @@ class _LibrarySongTile extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _removeFromLibrary(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    await controller.removeSong(song);
+    if (!messenger.mounted) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('Removed "${song.title}" from your library'),
+          action: SnackBarAction(
+            label: 'UNDO',
+            onPressed: () => controller.restoreSong(song),
+          ),
+        ),
+      );
   }
 
   Widget _fallback(Color accent) {

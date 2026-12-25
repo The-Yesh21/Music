@@ -992,31 +992,29 @@ class _BottomActions extends StatelessWidget {
           ),
           tooltip: 'Queue',
         ),
-        if (controller.songs.any((s) => s.songKey == song.songKey))
-          IconButton(
-            onPressed: () async {
-              await controller.removeSong(song);
-              if (!context.mounted) return;
-              ScaffoldMessenger.of(context)
-                ..hideCurrentSnackBar()
-                ..showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      'Removed "${song.title}" from ${song.category}',
-                    ),
-                    action: SnackBarAction(
-                      label: 'UNDO',
-                      onPressed: () => controller.restoreSong(song),
-                    ),
+        IconButton(
+          onPressed: () async {
+            final messenger = ScaffoldMessenger.of(context);
+            await controller.removeSong(song);
+            if (!messenger.mounted) return;
+            messenger
+              ..hideCurrentSnackBar()
+              ..showSnackBar(
+                SnackBar(
+                  content: Text('Removed "${song.title}" from your library'),
+                  action: SnackBarAction(
+                    label: 'UNDO',
+                    onPressed: () => controller.restoreSong(song),
                   ),
-                );
-            },
-            icon: Icon(
-              Icons.playlist_remove_rounded,
-              color: const Color(0xFFEF4444).withValues(alpha: 0.9),
-            ),
-            tooltip: 'Remove from Playlist',
+                ),
+              );
+          },
+          icon: Icon(
+            Icons.playlist_remove_rounded,
+            color: const Color(0xFFEF4444).withValues(alpha: 0.9),
           ),
+          tooltip: 'Remove from Library',
+        ),
         ValueListenableBuilder<EqPreset>(
           valueListenable: controller.audioHandler.dsp.presetNotifier,
           builder: (context, preset, _) {
@@ -1177,7 +1175,7 @@ class _BottomActions extends StatelessWidget {
                                     ),
                                   ),
                                   onTap: () {
-                                    controller.playSong(item, queue: queue);
+                                    handler.playQueuedSong(index);
                                     Navigator.of(ctx).pop();
                                   },
                                 );

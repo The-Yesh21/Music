@@ -1,7 +1,9 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+
 import 'favorite_artists_screen.dart';
 
+import '../data/database_helper.dart';
 import '../models/song.dart';
 import '../state/app_controller.dart';
 import '../theme/spotify_theme.dart';
@@ -428,6 +430,7 @@ class HomeScreen extends StatelessWidget {
                         onTap: () => controller.playSong(
                           rec.song,
                           queue: timePicks.map((r) => r.song).toList(),
+                          source: PlaybackSource.recommendation,
                         ),
                       );
                     },
@@ -461,6 +464,7 @@ class HomeScreen extends StatelessWidget {
                         onTap: () => controller.playSong(
                           rec.song,
                           queue: recommendedLib.map((r) => r.song).toList(),
+                          source: PlaybackSource.recommendation,
                         ),
                       );
                     },
@@ -540,8 +544,11 @@ class HomeScreen extends StatelessWidget {
                                 imageUrl: item.track.imageUrl,
                                 songs: [song],
                               ),
-                              onTap: () =>
-                                  controller.playSong(song, queue: queue),
+                              onTap: () => controller.playSong(
+                                song,
+                                queue: queue,
+                                source: PlaybackSource.recommendation,
+                              ),
                             ),
                             Positioned(
                               top: 6,

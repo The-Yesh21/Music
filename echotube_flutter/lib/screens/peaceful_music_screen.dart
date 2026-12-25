@@ -414,7 +414,11 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
     if (!embed && ctrl != null && driveMatch != null) {
       final queue = _buildBackgroundQueue();
       final chosen = _toPlayableSong(video);
-      await ctrl.playSong(chosen, queue: queue);
+      await ctrl.playSong(
+        chosen,
+        queue: queue,
+        source: PlaybackSource.peaceful,
+      );
       return;
     }
 
@@ -450,6 +454,9 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
         start: shuffle ? 0 : start,
         prefs: _prefs,
         db: ctrl?.db,
+        onHistoryChanged: ctrl == null
+            ? null
+            : () => ctrl.audioHandler.historyRevision.value++,
         open: _openYouTube,
       ),
     );
@@ -535,6 +542,19 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                         onChanged: (value) =>
                             setState(() => _query = value.trim().toLowerCase()),
                       ),
+                      if (widget.controller case final controller?)
+                        ListenableBuilder(
+                          listenable: controller,
+                          builder: (_, _) => SwitchListTile.adaptive(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Exclude from Taste'),
+                            subtitle: const Text(
+                              'Keep your history and leave these plays out of your recommendations.',
+                            ),
+                            value: controller.excludePeacefulFromTaste,
+                            onChanged: controller.setExcludePeacefulFromTaste,
+                          ),
+                        ),
                       Wrap(
                         spacing: 8,
                         children: [
@@ -627,6 +647,7 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                                     widget.controller!.playSongsList(
                                       queue,
                                       shuffle: false,
+                                      source: PlaybackSource.peaceful,
                                     );
                                   },
                                   icon: const Icon(Icons.play_arrow_rounded),
@@ -647,6 +668,7 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                                   widget.controller!.playSongsList(
                                     queue,
                                     shuffle: true,
+                                    source: PlaybackSource.peaceful,
                                   );
                                 },
                                 icon: const Icon(Icons.shuffle_rounded),
@@ -706,6 +728,7 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                       ctrl.playSong(
                         _toDriveOnlySong(file),
                         queue: _buildBackgroundQueue(),
+                        source: PlaybackSource.peaceful,
                       );
                     },
                   );
@@ -782,12 +805,14 @@ class _ClassicsPlayer extends StatefulWidget {
     required this.start,
     required this.prefs,
     required this.db,
+    required this.onHistoryChanged,
     required this.open,
   });
   final List<_Upload> queue;
   final int start;
   final SharedPreferences? prefs;
   final DatabaseHelper? db;
+  final VoidCallback? onHistoryChanged;
   final Future<void> Function(Uri url) open;
 
   @override
@@ -873,20 +898,30 @@ class _ClassicsPlayerState extends State<_ClassicsPlayer> {
       automatic: automatic,
     );
     final now = DateTime.now();
-    widget.db?.recordContextEvent(
-      ListeningContextEvent(
-        songKey: 'essential_classics::${video.id}',
-        dayPhase: TasteEngine.instance.currentDayPhase(now: now).name,
-        hourOfDay: now.hour,
-        listenedMs: ms,
-        durationMs: duration * 1000,
-        automatic: automatic,
-        preference: score,
-        wasEarlySkip: score < 0,
-        wasRepeat: false,
-        playedAt: now.millisecondsSinceEpoch,
-      ),
-    );
+    final onHistoryChanged = widget.onHistoryChanged;
+    widget.db
+        ?.recordContextEvent(
+          ListeningContextEvent(
+            songKey: 'essential_classics::${video.id}',
+            dayPhase: TasteEngine.instance.currentDayPhase(now: now).name,
+            hourOfDay: now.hour,
+            listenedMs: ms,
+            durationMs: duration * 1000,
+            automatic: automatic,
+            source: PlaybackSource.peaceful,
+            endReason: failed
+                ? PlaybackEndReason.error
+                : ended
+                ? PlaybackEndReason.completed
+                : skipped
+                ? PlaybackEndReason.skipped
+                : PlaybackEndReason.stopped,
+            wasEarlySkip: !failed && score < 0,
+            wasRepeat: false,
+            playedAt: now.millisecondsSinceEpoch,
+          ),
+        )
+        .then((_) => onHistoryChanged?.call());
   }
 
   void _move(int offset, {bool ended = false}) {

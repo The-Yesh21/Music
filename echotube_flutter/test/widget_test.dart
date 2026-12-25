@@ -133,7 +133,7 @@ void main() {
       await helper.markSynced(custom.songKey);
       expect(await helper.getPendingSyncSongs(), isEmpty);
 
-      await helper.markRemoved(custom.songKey, true);
+      await helper.setRecordingRemoved(custom, true);
       final visible = await helper.getAllSongs();
       expect(visible.any((s) => s.songKey == custom.songKey), isFalse);
 

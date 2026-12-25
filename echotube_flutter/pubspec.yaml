@@ -47,6 +47,7 @@ dependencies:
   youtube_player_iframe: ^6.0.4
   record: ^7.2.0
   crypto: ^3.0.8
+  google_sign_in: ^7.2.0
 
 dev_dependencies:
   flutter_test:

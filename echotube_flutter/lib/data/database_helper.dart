@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
@@ -26,6 +27,7 @@ class ListeningContextEvent {
     this.automatic = false,
     this.source = PlaybackSource.legacy,
     this.endReason = PlaybackEndReason.legacy,
+    this.sessionId,
     required this.songKey,
     required this.dayPhase,
     required this.hourOfDay,
@@ -41,6 +43,7 @@ class ListeningContextEvent {
   final bool automatic;
   final PlaybackSource source;
   final PlaybackEndReason endReason;
+  final String? sessionId;
   bool get isPeaceful =>
       source == PlaybackSource.peaceful ||
       songKey.startsWith('essential_classics::') ||
@@ -67,6 +70,7 @@ class ListeningContextEvent {
         (value) => value.name == map['end_reason'],
         orElse: () => PlaybackEndReason.legacy,
       ),
+      sessionId: map['session_id'] as String?,
       songKey: map['song_key'] as String,
       dayPhase: (map['day_phase'] as String?) ?? 'afternoon',
       hourOfDay: map['hour_of_day'] as int? ?? 12,
@@ -87,6 +91,7 @@ class ListeningContextEvent {
     'automatic': automatic ? 1 : 0,
     'playback_source': source.name,
     'end_reason': endReason.name,
+    'session_id': sessionId,
     'was_early_skip': wasEarlySkip ? 1 : 0,
     'was_repeat': wasRepeat ? 1 : 0,
     'played_at': playedAt,
@@ -101,9 +106,10 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._init();
 
   static const String _dbName = 'echotube.db';
-  static const int _dbVersion = 5;
+  static const int _dbVersion = 6;
   static const String songsTable = 'songs';
   static const String playEventsTable = 'play_events';
+  static const String songTransitionsTable = 'song_transitions';
 
   Database? _database;
 
@@ -123,42 +129,80 @@ class DatabaseHelper {
       path,
       version: _dbVersion,
       onCreate: (db, version) => createSchema(db),
-      onUpgrade: (db, oldVersion, newVersion) async {
-        if (oldVersion < 2) {
-          for (final stmt in const [
-            'ALTER TABLE $songsTable ADD COLUMN total_listen_ms INTEGER NOT NULL DEFAULT 0',
-            'ALTER TABLE $songsTable ADD COLUMN early_skip_count INTEGER NOT NULL DEFAULT 0',
-            'ALTER TABLE $songsTable ADD COLUMN full_play_count INTEGER NOT NULL DEFAULT 0',
-          ]) {
-            try {
-              await db.execute(stmt);
-            } catch (_) {
-              // Column may already exist if migrated partially.
-            }
-          }
+      onUpgrade: upgradeSchema,
+    );
+  }
+
+  /// Safely upgrades an existing SQLite database from [oldVersion] to [newVersion].
+  static Future<void> upgradeSchema(
+    Database db,
+    int oldVersion,
+    int newVersion,
+  ) async {
+    if (oldVersion < 2) {
+      for (final stmt in const [
+        'ALTER TABLE $songsTable ADD COLUMN total_listen_ms INTEGER NOT NULL DEFAULT 0',
+        'ALTER TABLE $songsTable ADD COLUMN early_skip_count INTEGER NOT NULL DEFAULT 0',
+        'ALTER TABLE $songsTable ADD COLUMN full_play_count INTEGER NOT NULL DEFAULT 0',
+      ]) {
+        try {
+          await db.execute(stmt);
+        } catch (_) {
+          // Column may already exist if migrated partially.
         }
-        if (oldVersion < 3) {
-          await _createContextEventsSchema(db);
-        } else if (oldVersion < 4) {
+      }
+    }
+    if (oldVersion < 3) {
+      await _createContextEventsSchema(db);
+    } else if (oldVersion < 4) {
+      await db.execute(
+        'ALTER TABLE $playEventsTable ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0',
+      );
+      await db.execute(
+        'ALTER TABLE $playEventsTable ADD COLUMN preference REAL',
+      );
+      await db.execute(
+        'ALTER TABLE $playEventsTable ADD COLUMN automatic INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+    if (oldVersion >= 3 && oldVersion < 5) {
+      await db.execute(
+        "ALTER TABLE $playEventsTable ADD COLUMN playback_source TEXT NOT NULL DEFAULT 'legacy'",
+      );
+      await db.execute(
+        "ALTER TABLE $playEventsTable ADD COLUMN end_reason TEXT NOT NULL DEFAULT 'legacy'",
+      );
+    }
+    if (oldVersion < 6) {
+      if (oldVersion >= 3) {
+        try {
           await db.execute(
-            'ALTER TABLE $playEventsTable ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0',
+            'ALTER TABLE $playEventsTable ADD COLUMN session_id TEXT',
           );
-          await db.execute(
-            'ALTER TABLE $playEventsTable ADD COLUMN preference REAL',
-          );
-          await db.execute(
-            'ALTER TABLE $playEventsTable ADD COLUMN automatic INTEGER NOT NULL DEFAULT 0',
-          );
+        } catch (_) {
+          // Column may already exist if partially migrated.
         }
-        if (oldVersion >= 3 && oldVersion < 5) {
-          await db.execute(
-            "ALTER TABLE $playEventsTable ADD COLUMN playback_source TEXT NOT NULL DEFAULT 'legacy'",
-          );
-          await db.execute(
-            "ALTER TABLE $playEventsTable ADD COLUMN end_reason TEXT NOT NULL DEFAULT 'legacy'",
-          );
-        }
-      },
+        await db.execute(
+          'CREATE INDEX IF NOT EXISTS idx_play_events_session ON $playEventsTable (session_id, played_at)',
+        );
+      }
+      await _createSongTransitionsSchema(db);
+    }
+  }
+
+  static Future<void> _createSongTransitionsSchema(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $songTransitionsTable (
+        from_song_key TEXT NOT NULL,
+        to_song_key TEXT NOT NULL,
+        weight REAL NOT NULL DEFAULT 0.0,
+        transition_count INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (from_song_key, to_song_key)
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_song_transitions_from ON $songTransitionsTable (from_song_key, weight DESC)',
     );
   }
 
@@ -175,6 +219,7 @@ class DatabaseHelper {
         automatic INTEGER NOT NULL DEFAULT 0,
         playback_source TEXT NOT NULL DEFAULT 'legacy',
         end_reason TEXT NOT NULL DEFAULT 'legacy',
+        session_id TEXT,
         was_early_skip INTEGER NOT NULL DEFAULT 0,
         was_repeat INTEGER NOT NULL DEFAULT 0,
         played_at INTEGER NOT NULL
@@ -185,6 +230,9 @@ class DatabaseHelper {
     );
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_play_events_song ON $playEventsTable (song_key, played_at)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_play_events_session ON $playEventsTable (session_id, played_at)',
     );
   }
 
@@ -224,6 +272,19 @@ class DatabaseHelper {
       'CREATE INDEX IF NOT EXISTS idx_songs_last_played_at ON $songsTable (last_played_at)',
     );
     await _createContextEventsSchema(db);
+    await _createSongTransitionsSchema(db);
+  }
+
+  /// Returns all active (non-removed) songs from SQLite.
+  Future<List<Song>> getActiveSongs() async {
+    final db = await database;
+    final rows = await db.query(
+      songsTable,
+      where: 'is_removed = 0',
+      orderBy:
+          'is_custom DESC, CASE WHEN is_custom = 1 THEN -created_at ELSE created_at END ASC',
+    );
+    return rows.map(Song.fromDbMap).toList();
   }
 
   Future<void> seedFromAssetJson(String jsonString) async {
@@ -446,6 +507,7 @@ class DatabaseHelper {
     required bool isEarlySkip,
     required bool isFullPlay,
     ListeningContextEvent? event,
+    String? sessionId,
   }) async {
     final db = await database;
     final safeMs = listenedMs < 0 ? 0 : listenedMs;
@@ -460,13 +522,138 @@ class DatabaseHelper {
       ''',
         [safeMs, isEarlySkip ? 1 : 0, isFullPlay ? 1 : 0, songKey],
       );
-      if (event != null) await txn.insert(playEventsTable, event.toDbMap());
+      if (event != null) {
+        final payload = event.toDbMap();
+        if (sessionId != null && (payload['session_id'] as String?) == null) {
+          payload['session_id'] = sessionId;
+        }
+        await txn.insert(playEventsTable, payload);
+      }
     });
   }
 
-  Future<void> recordContextEvent(ListeningContextEvent event) async {
+  Future<void> recordContextEvent(
+    ListeningContextEvent event, {
+    String? sessionId,
+  }) async {
     final db = await database;
-    await db.insert(playEventsTable, event.toDbMap());
+    final payload = event.toDbMap();
+    if (sessionId != null && (payload['session_id'] as String?) == null) {
+      payload['session_id'] = sessionId;
+    }
+    await db.insert(playEventsTable, payload);
+  }
+
+  /// Returns recent play events ordered by `played_at DESC`.
+  Future<List<ListeningContextEvent>> getRecentPlayEvents({
+    int limit = 2000,
+  }) =>
+      getRecentContextEvents(limit: limit);
+
+  /// Upserts a directed transition edge `(fromSongKey -> toSongKey)` applying
+  /// light exponential time decay before adding [deltaWeight].
+  Future<void> upsertSongTransition({
+    required String fromSongKey,
+    required String toSongKey,
+    required double deltaWeight,
+    required int nowMs,
+    double decayRatePerDay = 0.02,
+  }) async {
+    if (fromSongKey.isEmpty ||
+        toSongKey.isEmpty ||
+        fromSongKey == toSongKey) {
+      return;
+    }
+    final db = await database;
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        songTransitionsTable,
+        columns: ['weight', 'transition_count', 'updated_at'],
+        where: 'from_song_key = ? AND to_song_key = ?',
+        whereArgs: [fromSongKey, toSongKey],
+        limit: 1,
+      );
+      if (rows.isEmpty) {
+        await txn.insert(songTransitionsTable, {
+          'from_song_key': fromSongKey,
+          'to_song_key': toSongKey,
+          'weight': math.max(0.0, deltaWeight),
+          'transition_count': 1,
+          'updated_at': nowMs,
+        });
+        return;
+      }
+      final prev = rows.first;
+      final prevWeight = (prev['weight'] as num?)?.toDouble() ?? 0.0;
+      final prevCount = (prev['transition_count'] as num?)?.toInt() ?? 0;
+      final prevUpdatedAt = (prev['updated_at'] as num?)?.toInt() ?? nowMs;
+      final daysSinceUpdated =
+          math.max(0.0, (nowMs - prevUpdatedAt) / 86400000.0);
+      final decayed = prevWeight * math.exp(-decayRatePerDay * daysSinceUpdated);
+      final nextWeight = math.max(0.0, decayed + deltaWeight);
+      await txn.update(
+        songTransitionsTable,
+        {
+          'weight': nextWeight,
+          'transition_count': prevCount + 1,
+          'updated_at': nowMs,
+        },
+        where: 'from_song_key = ? AND to_song_key = ?',
+        whereArgs: [fromSongKey, toSongKey],
+      );
+    });
+  }
+
+  /// Decays an existing transition edge `(fromSongKey -> toSongKey)` when the
+  /// user hard-skips [toSongKey] immediately after [fromSongKey].
+  Future<void> decaySongTransition({
+    required String fromSongKey,
+    required String toSongKey,
+    double factor = 0.7,
+    required int nowMs,
+  }) async {
+    if (fromSongKey.isEmpty ||
+        toSongKey.isEmpty ||
+        fromSongKey == toSongKey) {
+      return;
+    }
+    final db = await database;
+    await db.rawUpdate(
+      '''
+      UPDATE $songTransitionsTable
+      SET weight = weight * ?,
+          updated_at = ?
+      WHERE from_song_key = ? AND to_song_key = ?
+      ''',
+      [factor.clamp(0.0, 1.0), nowMs, fromSongKey, toSongKey],
+    );
+  }
+
+  /// Returns outgoing transition weights `to_song_key -> weight` ordered by
+  /// descending weight.
+  Future<Map<String, double>> getOutgoingTransitions(
+    String fromSongKey, {
+    int limit = 50,
+  }) async {
+    if (fromSongKey.isEmpty || limit <= 0) return const {};
+    final db = await database;
+    final rows = await db.query(
+      songTransitionsTable,
+      columns: ['to_song_key', 'weight'],
+      where: 'from_song_key = ?',
+      whereArgs: [fromSongKey],
+      orderBy: 'weight DESC',
+      limit: limit,
+    );
+    final result = <String, double>{};
+    for (final row in rows) {
+      final toKey = row['to_song_key'] as String?;
+      final weight = (row['weight'] as num?)?.toDouble() ?? 0.0;
+      if (toKey != null && toKey.isNotEmpty && weight > 0) {
+        result[toKey] = weight;
+      }
+    }
+    return result;
   }
 
   Future<List<ListeningContextEvent>> getRecentContextEvents({

@@ -122,6 +122,12 @@ class PreviewController extends AppController {
   }
   final bool empty;
   int selections = 0;
+  String? playedMood;
+  @override
+  Future<void> playCategory(String category, {bool shuffle = false}) async {
+    playedMood = category;
+  }
+
   @override
   bool get isLoading => false;
   @override
@@ -389,6 +395,62 @@ void main() {
       await tester.pumpAndSettle();
       expect(controller.selections, 1);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('Home and Search mood shortcuts play the selected mix', (
+    tester,
+  ) async {
+    addTearDown(tester.view.reset);
+    viewport(tester, const Size(390, 844));
+    final controller = PreviewController();
+    await tester.pumpWidget(EchoTubeApp(controller: controller));
+    await tester.pumpAndSettle();
+    expect(controller.playedMood, isNull);
+    await tester.tap(find.text('Happy'));
+    await tester.pumpAndSettle();
+    expect(controller.playedMood, 'Happy');
+    await tester.tap(find.byTooltip('Search'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lonely'));
+    expect(controller.playedMood, 'Lonely');
+    await tester.tap(find.byTooltip('Library'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Liked'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 songs'), findsOneWidget);
+    expect(find.text('Dooron Dooron'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'player stats, queue, EQ and sleep controls fit small screens with large text',
+    (tester) async {
+      addTearDown(tester.view.reset);
+      viewport(tester, const Size(320, 568), scale: 1.7);
+      final controller = PreviewController();
+      await tester.pumpWidget(EchoTubeApp(controller: controller));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('expand-player')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Stats'));
+      await tester.pumpAndSettle();
+      expect(find.text('Full Plays'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      for (final control in [
+        (find.byIcon(Icons.bedtime_outlined), 'Smart Sleep Timer'),
+        (find.byTooltip('Queue'), 'Up Next'),
+        (find.byIcon(Icons.tune_rounded), 'Audio & Vocal Studio'),
+      ]) {
+        await tester.ensureVisible(control.$1);
+        await tester.pumpAndSettle();
+        await tester.tap(control.$1);
+        await tester.pumpAndSettle();
+        expect(find.text(control.$2), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        Navigator.of(tester.element(find.text(control.$2))).pop();
+        await tester.pumpAndSettle();
+      }
     },
   );
 

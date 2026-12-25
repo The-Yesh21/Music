@@ -102,8 +102,8 @@ class _ElasticSliderState extends State<ElasticSlider>
     final overPx = rawFraction < 0
         ? -rawFraction * width
         : rawFraction > 1
-            ? (rawFraction - 1.0) * width
-            : 0.0;
+        ? (rawFraction - 1.0) * width
+        : 0.0;
 
     if (overPx > 0 && widget.maxStretch > 0) {
       _stretchCtrl.stop();
@@ -122,9 +122,10 @@ class _ElasticSliderState extends State<ElasticSlider>
 
   @override
   Widget build(BuildContext context) {
-    final trackColor = widget.trackColor ??
+    final trackColor =
+        widget.trackColor ??
         SpotifyColors.textSecondary.withValues(alpha: 0.28);
-    final rangeColor = widget.rangeColor ?? SpotifyColors.orangeAccent;
+    final rangeColor = widget.rangeColor ?? SpotifyColors.accent;
     final bubbleTextColor = widget.bubbleTextColor ?? SpotifyColors.onAccent;
     final fraction = _fractionFor(widget.value);
     final label = widget.formatValue != null
@@ -175,20 +176,26 @@ class _ElasticSliderState extends State<ElasticSlider>
               animation: _activeCtrl,
               builder: (context, _) {
                 final t = Curves.easeOutCubic.transform(_activeCtrl.value);
-                final thick = widget.thickness +
+                final thick =
+                    widget.thickness +
                     (widget.activeThickness - widget.thickness) * t;
                 final along = 1.0 + (_stretchPx / math.max(1.0, width));
-                final across = 1.0 -
+                final across =
+                    1.0 -
                     0.22 *
-                        (_stretchPx / math.max(1.0, widget.maxStretch))
-                            .clamp(-1.0, 1.0);
+                        (_stretchPx / math.max(1.0, widget.maxStretch)).clamp(
+                          -1.0,
+                          1.0,
+                        );
                 final align = _stretchSide > 0
                     ? Alignment.centerLeft
                     : Alignment.centerRight;
 
                 final fillWidth = (width * fraction).clamp(0.0, width);
-                final bubbleX =
-                    (fillWidth * along).clamp(20.0, math.max(20.0, width - 20.0));
+                final bubbleX = (fillWidth * along).clamp(
+                  20.0,
+                  math.max(20.0, width - 20.0),
+                );
 
                 return Stack(
                   clipBehavior: Clip.none,
@@ -197,23 +204,13 @@ class _ElasticSliderState extends State<ElasticSlider>
                     Transform(
                       alignment: align,
                       transform: Matrix4.diagonal3Values(along, across, 1.0),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(thick / 2),
-                        child: Container(
-                          width: width,
-                          height: thick,
-                          color: trackColor,
-                          alignment: Alignment.centerLeft,
-                          child: FractionallySizedBox(
-                            widthFactor: fraction,
-                            heightFactor: 1.0,
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: rangeColor,
-                                borderRadius: BorderRadius.circular(thick / 2),
-                              ),
-                            ),
-                          ),
+                      child: CustomPaint(
+                        size: Size(width, 36),
+                        painter: _ProgressMarks(
+                          track: trackColor,
+                          fill: rangeColor,
+                          fraction: fraction,
+                          thickness: thick,
                         ),
                       ),
                     ),
@@ -264,4 +261,44 @@ class _ElasticSliderState extends State<ElasticSlider>
       },
     );
   }
+}
+
+/// Uniform time marks keep the seek target distinct at any playback speed.
+class _ProgressMarks extends CustomPainter {
+  const _ProgressMarks({
+    required this.track,
+    required this.fill,
+    required this.fraction,
+    required this.thickness,
+  });
+  final Color track;
+  final Color fill;
+  final double fraction;
+  final double thickness;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final mid = size.height / 2;
+    final count = math.max(1, (size.width / 4.5).floor());
+    final paint = Paint()
+      ..strokeWidth = 2.2
+      ..strokeCap = StrokeCap.round;
+    for (var i = 0; i <= count; i++) {
+      final x = i * size.width / count;
+      final height = thickness * .55 + (i % 5 == 0 ? 4 : 0);
+      paint.color = i / count <= fraction ? fill : track;
+      canvas.drawLine(Offset(x, mid - height), Offset(x, mid + height), paint);
+    }
+    paint
+      ..strokeWidth = 4
+      ..color = fill;
+    final x = size.width * fraction;
+    canvas.drawLine(Offset(x, mid - 12), Offset(x, mid + 12), paint);
+  }
+
+  @override
+  bool shouldRepaint(_ProgressMarks old) =>
+      old.fraction != fraction ||
+      old.thickness != thickness ||
+      old.track != track ||
+      old.fill != fill;
 }

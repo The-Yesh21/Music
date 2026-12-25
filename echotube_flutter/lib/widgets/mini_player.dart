@@ -39,7 +39,7 @@ class MiniPlayer extends StatelessWidget {
         return SafeArea(
           top: false,
           bottom: false,
-          minimum: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+          minimum: const EdgeInsets.fromLTRB(14, 2, 14, 0),
           child: Center(
             heightFactor: 1,
             child: ConstrainedBox(
@@ -53,10 +53,10 @@ class MiniPlayer extends StatelessWidget {
                     color: ambientSurface(
                       tint,
                       SpotifyColors.surface,
-                      strength: SpotifyColors.isDark ? .19 : .10,
+                      strength: SpotifyColors.isDark ? .11 : .095,
                     ),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(18),
+                      borderRadius: BorderRadius.circular(20),
                       side: BorderSide(color: SpotifyColors.divider),
                     ),
                   ),
@@ -72,7 +72,7 @@ class MiniPlayer extends StatelessWidget {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Padding(
-                              padding: const EdgeInsets.fromLTRB(8, 5, 4, 5),
+                              padding: const EdgeInsets.fromLTRB(9, 8, 6, 7),
                               child: Row(
                                 children: [
                                   Expanded(
@@ -109,7 +109,10 @@ class MiniPlayer extends StatelessWidget {
                                                       dimension: 45,
                                                       child: AlbumArt(
                                                         url: song.imageUrl,
-                                                        accent: tint,
+                                                        identity: song.songKey,
+                                                        accent: moodColor(
+                                                          song.category,
+                                                        ),
                                                         decodeWidth: 128,
                                                       ),
                                                     ),
@@ -146,7 +149,7 @@ class MiniPlayer extends StatelessWidget {
                                                       ),
                                                       const SizedBox(height: 2),
                                                       Text(
-                                                        '${song.artist} · ${playing ? 'Playing' : 'Paused'}',
+                                                        song.artist,
                                                         maxLines: 1,
                                                         overflow: TextOverflow
                                                             .ellipsis,
@@ -168,7 +171,8 @@ class MiniPlayer extends StatelessWidget {
                                       ),
                                     ),
                                   ),
-                                  if (MediaQuery.sizeOf(context).width > 350)
+                                  if (playing &&
+                                      MediaQuery.sizeOf(context).width > 350)
                                     Padding(
                                       padding: const EdgeInsets.only(left: 4),
                                       child: PlaybackMeter(
@@ -197,7 +201,7 @@ class MiniPlayer extends StatelessWidget {
                                         key: ValueKey(song.isLiked),
                                         size: 21,
                                         color: song.isLiked
-                                            ? SpotifyColors.orangeAccent
+                                            ? SpotifyColors.accent
                                             : SpotifyColors.textSecondary,
                                       ),
                                     ),
@@ -268,7 +272,7 @@ class MiniPlayer extends StatelessWidget {
                                               : 0,
                                           backgroundColor:
                                               SpotifyColors.divider,
-                                          color: SpotifyColors.orangeAccent,
+                                          color: SpotifyColors.accent,
                                         );
                                       },
                                     ),
@@ -306,7 +310,7 @@ class MiniPlayer extends StatelessWidget {
                   shape: BoxShape.circle,
                 ),
                 child: SizedBox.square(
-                  dimension: 34,
+                  dimension: 38,
                   child: Center(child: icon),
                 ),
               )
@@ -383,7 +387,7 @@ class _PlaybackMeterState extends State<PlaybackMeter>
                   margin: const EdgeInsets.only(right: 2),
                   decoration: BoxDecoration(
                     color: widget.playing
-                        ? SpotifyColors.orangeAccent
+                        ? SpotifyColors.accent
                         : SpotifyColors.textSecondary,
                     borderRadius: BorderRadius.circular(2),
                   ),

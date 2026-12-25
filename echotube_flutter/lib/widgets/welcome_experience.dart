@@ -1,10 +1,10 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
 import '../theme/spotify_theme.dart';
-import 'album_art.dart';
+import 'music_ui.dart';
+import 'soundscape.dart';
 
 class WelcomeExperience extends StatefulWidget {
   const WelcomeExperience({
@@ -15,7 +15,6 @@ class WelcomeExperience extends StatefulWidget {
     required this.failed,
     required this.onRetry,
     this.firstName,
-    this.artworkUrl,
   });
 
   final Widget child;
@@ -24,7 +23,6 @@ class WelcomeExperience extends StatefulWidget {
   final bool failed;
   final VoidCallback onRetry;
   final String? firstName;
-  final String? artworkUrl;
 
   @override
   State<WelcomeExperience> createState() => _WelcomeExperienceState();
@@ -113,186 +111,141 @@ class _WelcomeExperienceState extends State<WelcomeExperience>
             child: show
                 ? Material(
                     key: const ValueKey('welcome'),
-                    color: SpotifyColors.scaffoldBackground,
-                    child: SafeArea(
-                      child: LayoutBuilder(
-                        builder: (context, bounds) => AnimatedBuilder(
+                    color: const Color(0xFF0B0E17),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        AnimatedBuilder(
                           animation: timeline,
-                          builder: (context, _) {
-                            final t = timeline.value;
-                            final compact =
-                                _introDone || reduceMotion || widget.failed;
-                            final size = math
-                                .min(
-                                  bounds.maxWidth * .55,
-                                  bounds.maxHeight * .37,
-                                )
-                                .clamp(74.0, 214.0);
-                            final reveal = compact
-                                ? (widget.failed || _introDone ? 1.0 : t)
-                                : const Interval(
-                                    .55,
-                                    .91,
-                                    curve: Curves.easeOutCubic,
-                                  ).transform(t);
-                            return Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                Center(
+                          child: const Soundscape(
+                            accent: SpotifyColors.lonely,
+                            identity: 'EchoTube',
+                          ),
+                          builder: (_, child) => Transform.scale(
+                            scale: reduceMotion
+                                ? 1
+                                : 1 +
+                                      .14 *
+                                          (1 -
+                                              Curves.easeOutCubic.transform(
+                                                timeline.value,
+                                              )),
+                            child: child,
+                          ),
+                        ),
+                        const DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                Color(0x220B0E17),
+                                Color(0x000B0E17),
+                                Color(0xB00B0E17),
+                                Color(0xFF0B0E17),
+                              ],
+                              stops: [0, .38, .68, 1],
+                            ),
+                          ),
+                        ),
+                        SafeArea(
+                          child: Column(
+                            children: [
+                              Expanded(
+                                child: Align(
+                                  alignment: const Alignment(0, .70),
                                   child: SingleChildScrollView(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      24,
-                                      18,
-                                      24,
-                                      58,
-                                    ),
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        if (compact)
-                                          Opacity(
-                                            opacity: reveal,
-                                            child: Image.asset(
-                                              'assets/app_icon.png',
-                                              cacheWidth: 128,
-                                              width: 74,
-                                              height: 74,
+                                    padding: const EdgeInsets.all(24),
+                                    child: AnimatedBuilder(
+                                      animation: timeline,
+                                      builder: (context, child) {
+                                        final t =
+                                            reduceMotion ||
+                                                _introDone ||
+                                                widget.failed
+                                            ? 1.0
+                                            : const Interval(
+                                                .1,
+                                                .62,
+                                                curve: Curves.easeOutCubic,
+                                              ).transform(timeline.value);
+                                        return Opacity(
+                                          opacity: t,
+                                          child: Transform.translate(
+                                            offset: Offset(0, 22 * (1 - t)),
+                                            child: child,
+                                          ),
+                                        );
+                                      },
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            child: EchoWordmark(large: true),
+                                          ),
+                                          const SizedBox(height: 20),
+                                          Text(
+                                            greeting,
+                                            textAlign: TextAlign.center,
+                                            style: const TextStyle(
+                                              fontSize: 19,
+                                              color: Colors.white,
+                                              fontWeight: FontWeight.w500,
                                             ),
-                                          )
-                                        else
-                                          RepaintBoundary(
-                                            child: SizedBox.square(
-                                              dimension: size,
-                                              child: Stack(
-                                                alignment: Alignment.center,
-                                                children: [
-                                                  Positioned.fill(
-                                                    child: CustomPaint(
-                                                      painter: _WelcomeRecord(
-                                                        t,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                  Opacity(
-                                                    opacity: const Interval(
-                                                      .28,
-                                                      .47,
-                                                    ).transform(t),
-                                                    child: ClipOval(
-                                                      child: Image.asset(
-                                                        'assets/app_icon.png',
-                                                        cacheWidth: 128,
-                                                        width: size * .19,
-                                                        height: size * .19,
-                                                        fit: BoxFit.cover,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                  if (widget.ready &&
-                                                      (widget
-                                                              .artworkUrl
-                                                              ?.isNotEmpty ??
-                                                          false))
-                                                    _ArtworkHandoff(
-                                                      url: widget.artworkUrl!,
-                                                      progress: const Interval(
-                                                        .87,
-                                                        1.0,
-                                                        curve: Curves.easeInOut,
-                                                      ).transform(t),
-                                                    ),
-                                                ],
+                                          ),
+                                          if (widget.failed || _introDone) ...[
+                                            const SizedBox(height: 8),
+                                            Text(
+                                              widget.failed
+                                                  ? 'Your library couldn’t open.'
+                                                  : 'Opening your local library…',
+                                              textAlign: TextAlign.center,
+                                              style: const TextStyle(
+                                                color: Color(0xFFDAE2F4),
                                               ),
                                             ),
-                                          ),
-                                        const SizedBox(height: 18),
-                                        if (!compact)
-                                          SizedBox(
-                                            height: 20,
-                                            child: CustomPaint(
-                                              size: const Size(40, 20),
-                                              painter: _WelcomeMeter(t),
-                                            ),
-                                          ),
-                                        Transform.translate(
-                                          offset: Offset(0, (1 - reveal) * 10),
-                                          child: Opacity(
-                                            opacity: reveal,
-                                            child: Column(
-                                              children: [
-                                                Text(
-                                                  'EchoTube',
-                                                  style: Theme.of(context)
-                                                      .textTheme
-                                                      .headlineMedium
-                                                      ?.copyWith(
-                                                        fontWeight:
-                                                            FontWeight.w800,
-                                                      ),
-                                                ),
-                                                const SizedBox(height: 9),
-                                                Text(
-                                                  greeting,
-                                                  textAlign: TextAlign.center,
-                                                  style: Theme.of(context)
-                                                      .textTheme
-                                                      .titleMedium,
-                                                ),
-                                                const SizedBox(height: 5),
-                                                Text(
-                                                  widget.failed
-                                                      ? 'Your library couldn’t open.'
-                                                      : _introDone
-                                                      ? 'Opening your local library…'
-                                                      : _dayLine(
-                                                          DateTime.now().hour,
-                                                        ),
-                                                  textAlign: TextAlign.center,
-                                                  style: TextStyle(
-                                                    color: SpotifyColors
-                                                        .textSecondary,
-                                                  ),
-                                                ),
-                                                if (widget.failed) ...[
-                                                  const SizedBox(height: 12),
-                                                  FilledButton(
-                                                    onPressed: widget.onRetry,
-                                                    child: const Text(
-                                                      'Try again',
+                                            const SizedBox(height: 14),
+                                            if (widget.failed)
+                                              FilledButton(
+                                                onPressed: widget.onRetry,
+                                                child: const Text('Try again'),
+                                              )
+                                            else
+                                              const SizedBox.square(
+                                                dimension: 21,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                      color: SpotifyColors.mint,
                                                     ),
-                                                  ),
-                                                ] else if (_introDone) ...[
-                                                  const SizedBox(height: 18),
-                                                  const SizedBox.square(
-                                                    dimension: 20,
-                                                    child:
-                                                        CircularProgressIndicator(
-                                                          strokeWidth: 2,
-                                                        ),
-                                                  ),
-                                                ],
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                      ],
+                                              ),
+                                          ],
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 ),
-                                if (!compact && t >= .16)
-                                  Positioned(
-                                    bottom: 6,
-                                    right: 16,
-                                    child: TextButton(
-                                      onPressed: _skip,
-                                      child: const Text('Skip intro'),
-                                    ),
-                                  ),
-                              ],
-                            );
-                          },
+                              ),
+                              SizedBox(
+                                height: 58,
+                                child:
+                                    !reduceMotion &&
+                                        !_introDone &&
+                                        !widget.failed
+                                    ? TextButton(
+                                        onPressed: _skip,
+                                        style: TextButton.styleFrom(
+                                          foregroundColor: SpotifyColors.mint,
+                                        ),
+                                        child: const Text('Skip intro'),
+                                      )
+                                    : null,
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
+                      ],
                     ),
                   )
                 : const SizedBox.expand(key: ValueKey('app-ready')),
@@ -301,146 +254,4 @@ class _WelcomeExperienceState extends State<WelcomeExperience>
       ],
     );
   }
-}
-
-class _ArtworkHandoff extends StatelessWidget {
-  const _ArtworkHandoff({required this.url, required this.progress});
-  final String url;
-  final double progress;
-
-  @override
-  Widget build(BuildContext context) {
-    return Positioned.fill(
-      child: Opacity(
-        opacity: progress,
-        child: Transform.translate(
-          offset: Offset(-8 * progress, -22 * progress),
-          child: Transform.scale(
-            scale: .86 + .14 * progress,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(22),
-              child: AlbumArt(url: url, accent: SpotifyColors.accentFill),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-String _dayLine(int hour) => switch (hour) {
-  >= 5 && < 12 => 'Start your day with a little rhythm.',
-  >= 12 && < 17 => 'Find your afternoon soundtrack.',
-  >= 17 && < 22 => 'Set the mood for your evening.',
-  _ => 'Just you and your music.',
-};
-
-class _WelcomeRecord extends CustomPainter {
-  const _WelcomeRecord(this.t);
-  final double t;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = size.center(Offset.zero);
-    final radius = size.width * .47;
-    final formation = const Interval(
-      .11,
-      .42,
-      curve: Curves.easeOutCubic,
-    ).transform(t);
-    final ripple = const Interval(0, .35, curve: Curves.easeOut).transform(t);
-    final glow = Paint()
-      ..shader = RadialGradient(
-        colors: [
-          SpotifyColors.accentFill.withValues(alpha: .22 * ripple),
-          Colors.transparent,
-        ],
-      ).createShader(Rect.fromCircle(center: center, radius: radius * 1.55));
-    canvas.drawCircle(center, radius * 1.55, glow);
-    final paint = Paint()
-      ..color = SpotifyColors.accentFill.withValues(alpha: (1 - ripple) * .8);
-    canvas.drawCircle(
-      center,
-      3 + ripple * radius * .58,
-      paint..style = PaintingStyle.stroke,
-    );
-    if (formation == 0) return;
-
-    canvas.save();
-    canvas.translate(center.dx, center.dy);
-    canvas.scale(.43 + formation * .57);
-    final spin = const Interval(.32, 1, curve: Curves.easeOut).transform(t);
-    canvas.rotate(spin * math.pi * 2.35);
-    paint.style = PaintingStyle.fill;
-    canvas.drawShadow(
-      Path()..addOval(Rect.fromCircle(center: Offset.zero, radius: radius)),
-      Colors.black.withValues(alpha: .50),
-      10,
-      true,
-    );
-    paint.color = const Color(0xFF171416).withValues(alpha: formation);
-    canvas.drawCircle(Offset.zero, radius, paint);
-    paint.style = PaintingStyle.stroke;
-    paint.strokeWidth = 1;
-    for (var i = 0; i < 26; i++) {
-      final r = radius * (.29 + i * .026);
-      paint.color = Colors.white.withValues(
-        alpha: formation * (i % 5 == 0 ? .23 : .085),
-      );
-      canvas.drawArc(
-        Rect.fromCircle(center: Offset.zero, radius: r),
-        i * .18,
-        2 * math.pi * formation,
-        false,
-        paint,
-      );
-    }
-    paint.style = PaintingStyle.fill;
-    paint.shader = SweepGradient(
-      colors: [
-        Colors.transparent,
-        Colors.white.withValues(alpha: .17 * formation),
-        Colors.transparent,
-        Colors.transparent,
-        Colors.white.withValues(alpha: .1 * formation),
-        Colors.transparent,
-      ],
-      stops: const [0, .12, .22, .55, .70, 1],
-    ).createShader(Rect.fromCircle(center: Offset.zero, radius: radius));
-    canvas.drawCircle(Offset.zero, radius, paint);
-    paint.shader = null;
-    paint.color = SpotifyColors.accentFill.withValues(alpha: formation);
-    canvas.drawCircle(Offset.zero, radius * .285, paint);
-    canvas.restore();
-    canvas.drawCircle(center, 2, Paint()..color = const Color(0xFF24201E));
-  }
-
-  @override
-  bool shouldRepaint(_WelcomeRecord oldDelegate) => oldDelegate.t != t;
-}
-
-class _WelcomeMeter extends CustomPainter {
-  const _WelcomeMeter(this.t);
-  final double t;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final reveal = const Interval(.36, .62).transform(t);
-    final paint = Paint()
-      ..color = SpotifyColors.orangeAccent.withValues(alpha: reveal)
-      ..strokeWidth = 2.5
-      ..strokeCap = StrokeCap.round;
-    for (var i = 0; i < 5; i++) {
-      final x = size.width * (i + 1) / 6;
-      final height = (3 + 5 * (.5 + .5 * math.sin(t * 36 + i * 1.4))) * reveal;
-      canvas.drawLine(
-        Offset(x, size.height / 2 - height),
-        Offset(x, size.height / 2 + height),
-        paint,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_WelcomeMeter oldDelegate) => oldDelegate.t != t;
 }

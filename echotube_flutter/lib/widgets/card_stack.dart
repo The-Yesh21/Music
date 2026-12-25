@@ -83,7 +83,8 @@ class _SongCardStackState extends State<SongCardStack>
     required double direction,
     required double width,
   }) async {
-    if (_animating) return;
+    // A tap on a control also cancels the surrounding horizontal recognizer.
+    if (_animating || (!advance && _drag == 0)) return;
     final departing = _keys.firstOrNull;
     final reduce = MediaQuery.disableAnimationsOf(context);
     _animating = true;
@@ -160,11 +161,13 @@ class _SongCardStackState extends State<SongCardStack>
     final isCurrent = current.songKey == widget.currentSong?.songKey;
     final playing = isCurrent && widget.isPlaying;
     final reduce = MediaQuery.disableAnimationsOf(context);
-    final duration = reduce ? Duration.zero : const Duration(milliseconds: 360);
     return LayoutBuilder(
       builder: (context, bounds) {
         final width = bounds.maxWidth;
-        final cardSize = math.min(width * .70, 374.0);
+        final cardSize = width - 40;
+        final cardHeight =
+            (cardSize * .70).clamp(212.0, 336.0) +
+            (MediaQuery.textScalerOf(context).scale(20) - 20).clamp(0, 30) * 2;
         final count = math.min(widget.visibleCount, queue.length);
         void next() => _settle(advance: count > 1, direction: -1, width: width);
         final progress = (_drag.abs() / (cardSize * .70)).clamp(0.0, 1.0);
@@ -172,42 +175,6 @@ class _SongCardStackState extends State<SongCardStack>
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Walk-In Stack',
-                          style: Theme.of(context).textTheme.titleLarge,
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          '${queue.length} ${queue.length == 1 ? 'track' : 'tracks'}${queue.length > 1 ? ' · Swipe to discover' : ''}',
-                          style: Theme.of(context).textTheme.bodyMedium
-                              ?.copyWith(color: SpotifyColors.textSecondary),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  IconButton(
-                    tooltip: 'Next card',
-                    onPressed: count > 1 ? next : null,
-                    style: IconButton.styleFrom(
-                      minimumSize: const Size(44, 44),
-                      backgroundColor: SpotifyColors.surface,
-                      foregroundColor: SpotifyColors.textPrimary,
-                      side: BorderSide(color: SpotifyColors.divider),
-                    ),
-                    icon: const Icon(Icons.arrow_forward_rounded, size: 21),
-                  ),
-                ],
-              ),
-            ),
             Focus(
               onKeyEvent: (_, event) {
                 if (event is KeyDownEvent &&
@@ -219,118 +186,103 @@ class _SongCardStackState extends State<SongCardStack>
                 }
                 return KeyEventResult.ignored;
               },
-              child: ArtworkTint(
-                url: current.imageUrl,
-                fallback: moodColor(current.category),
-                builder: (context, tint) => AnimatedContainer(
-                  duration: duration,
-                  width: width,
-                  height: cardSize + 40,
-                  decoration: BoxDecoration(
-                    gradient: RadialGradient(
-                      center: const Alignment(.15, .10),
-                      radius: .60,
-                      colors: [
-                        tint.withValues(
-                          alpha: SpotifyColors.isDark ? .25 : .22,
-                        ),
-                        tint.withValues(alpha: .065),
-                        tint.withValues(alpha: 0),
-                      ],
-                    ),
-                  ),
-                  child: ClipRect(
-                    child: Stack(
-                      alignment: const Alignment(-.18, .03),
-                      children: [
-                        for (var index = count - 1; index > 0; index--)
-                          Transform(
-                            alignment: Alignment.center,
-                            transform: Matrix4.identity()
-                              ..translateByDouble(
-                                index * 13.0 - progress * 8,
-                                index * 5.0,
-                                0,
-                                1,
-                              )
-                              ..rotateZ((index - progress * .62) * .078)
-                              ..scaleByDouble(
-                                1 - index * .036 + progress * .022,
-                                1 - index * .036 + progress * .022,
-                                1,
-                                1,
-                              ),
-                            child: SizedBox.square(
-                              key: ValueKey('back:${queue[index].songKey}'),
-                              dimension: cardSize,
-                              child: _Sleeve(
-                                song: queue[index],
-                                shade: index * .16,
-                              ),
+              child: SizedBox(
+                height: cardHeight + 14,
+                width: width,
+                child: ClipRect(
+                  child: Stack(
+                    alignment: Alignment.topCenter,
+                    children: [
+                      for (var index = count - 1; index > 0; index--)
+                        Transform(
+                          alignment: Alignment.center,
+                          transform: Matrix4.identity()
+                            ..translateByDouble(
+                              0,
+                              (index - progress) * 5.0,
+                              0,
+                              1,
+                            )
+                            ..scaleByDouble(
+                              1 - (index - progress) * .055,
+                              1,
+                              1,
+                              1,
+                            ),
+                          child: SizedBox(
+                            key: ValueKey('back:${queue[index].songKey}'),
+                            width: cardSize,
+                            height: cardHeight,
+                            child: _Sleeve(
+                              song: queue[index],
+                              shade: index * .16,
                             ),
                           ),
-                        GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onHorizontalDragUpdate: count > 1
-                              ? (details) {
-                                  if (_animating) return;
-                                  setState(() {
-                                    final delta = details.primaryDelta ?? 0;
-                                    _drag += _drag.abs() > cardSize * .44
-                                        ? delta * .55
-                                        : delta;
-                                  });
-                                }
-                              : null,
-                          onHorizontalDragCancel: () => _settle(
-                            advance: false,
-                            direction: 0,
-                            width: width,
-                          ),
-                          onHorizontalDragEnd: count > 1
-                              ? (details) {
-                                  final velocity = details.primaryVelocity ?? 0;
-                                  final advance =
-                                      _drag.abs() >= cardSize * .24 ||
-                                      (_drag.abs() > 22 &&
-                                          velocity.abs() > 570);
-                                  _settle(
-                                    advance: advance,
-                                    direction: _drag < 0 ? -1 : 1,
-                                    width: width,
-                                  );
-                                }
-                              : null,
-                          child: Transform(
-                            alignment: Alignment.center,
-                            transform: Matrix4.identity()
-                              ..setEntry(3, 2, .0008)
-                              ..translateByDouble(_drag, 0, 0, 1)
-                              ..rotateZ((_drag / 750).clamp(-.22, .22))
-                              ..rotateY((_drag / 1800).clamp(-.12, .12)),
-                            child: SizedBox.square(
-                              dimension: cardSize,
-                              child: HeroMode(
-                                enabled: !reduce,
-                                child: Hero(
-                                  tag: 'walk-in:${current.songKey}',
-                                  child: _Sleeve(
-                                    song: current,
-                                    playing: playing,
-                                    onOpen: () =>
-                                        widget.onOpenSong(current, queue),
-                                    onPlay: isCurrent
-                                        ? widget.onTogglePlay
-                                        : () =>
-                                              widget.onPlaySong(current, queue),
-                                  ),
+                        ),
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onHorizontalDragUpdate: count > 1
+                            ? (details) {
+                                if (_animating) return;
+                                setState(() {
+                                  final delta = details.primaryDelta ?? 0;
+                                  _drag += _drag.abs() > cardSize * .44
+                                      ? delta * .55
+                                      : delta;
+                                });
+                              }
+                            : null,
+                        onHorizontalDragCancel: () =>
+                            _settle(advance: false, direction: 0, width: width),
+                        onHorizontalDragEnd: count > 1
+                            ? (details) {
+                                final velocity = details.primaryVelocity ?? 0;
+                                final advance =
+                                    _drag.abs() >= cardSize * .24 ||
+                                    (_drag.abs() > 22 && velocity.abs() > 570);
+                                _settle(
+                                  advance: advance,
+                                  direction: _drag < 0 ? -1 : 1,
+                                  width: width,
+                                );
+                              }
+                            : null,
+                        child: Transform(
+                          alignment: Alignment.center,
+                          transform: Matrix4.identity()
+                            ..setEntry(3, 2, .0008)
+                            ..translateByDouble(_drag, 0, 0, 1)
+                            ..rotateZ((_drag / 750).clamp(-.22, .22))
+                            ..rotateY((_drag / 1800).clamp(-.12, .12)),
+                          child: SizedBox(
+                            width: cardSize,
+                            height: cardHeight,
+                            child: HeroMode(
+                              enabled: !reduce,
+                              child: Hero(
+                                tag: 'walk-in:${current.songKey}',
+                                child: _Sleeve(
+                                  song: current,
+                                  playing: playing,
+                                  onNext: count > 1 ? next : null,
+                                  position:
+                                      widget.songs.indexWhere(
+                                        (s) => s.songKey == current.songKey,
+                                      ) +
+                                      1,
+                                  total: queue.length,
+                                  onOpen: () =>
+                                      widget.onOpenSong(current, queue),
+                                  onPlay: isCurrent
+                                      ? widget.onTogglePlay
+                                      : () => widget.onPlaySong(current, queue),
                                 ),
                               ),
                             ),
                           ),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -352,148 +304,177 @@ class _Sleeve extends StatelessWidget {
     this.playing = false,
     this.onOpen,
     this.onPlay,
+    this.onNext,
+    this.position = 1,
+    this.total = 1,
   });
   final Song song;
   final double shade;
   final bool playing;
   final VoidCallback? onOpen;
   final VoidCallback? onPlay;
+  final VoidCallback? onNext;
+  final int position;
+  final int total;
 
   @override
   Widget build(BuildContext context) {
-    final main = onOpen != null;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(23),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: main ? .31 : .19),
-            blurRadius: main ? 13 : 7,
-            offset: Offset(0, main ? 6 : 3),
+    final active = onOpen != null;
+    return Material(
+      color: SpotifyColors.surface,
+      borderRadius: BorderRadius.circular(26),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          AlbumArt(
+            url: song.imageUrl,
+            identity: song.songKey,
+            accent: moodColor(song.category),
           ),
-        ],
-      ),
-      child: Material(
-        borderRadius: BorderRadius.circular(23),
-        clipBehavior: Clip.antiAlias,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            AlbumArt(url: song.imageUrl, accent: moodColor(song.category)),
-            if (!main) ColoredBox(color: Colors.black.withValues(alpha: shade)),
-            if (main) ...[
-              const DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Colors.transparent,
-                      Color(0x20000000),
-                      Color(0xEC121014),
-                    ],
-                    stops: [.34, .50, 1],
-                  ),
+          if (!active)
+            ColoredBox(color: Colors.black.withValues(alpha: shade))
+          else ...[
+            const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Color(0x99060B1A),
+                    Color(0x00060B1A),
+                    Color(0x33060B1A),
+                    Color(0xF5060B1A),
+                  ],
+                  stops: [0, .31, .53, 1],
                 ),
               ),
-              Semantics(
-                key: ValueKey('open-card:${song.songKey}'),
-                button: true,
-                label: 'Open ${song.title}',
-                child: InkWell(onTap: onOpen),
-              ),
-              Positioned(
-                top: 13,
-                left: 13,
-                right: 66,
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: const Color(0xDB1B1819),
-                      borderRadius: BorderRadius.circular(15),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
-                      child: Text(
-                        song.category,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: Color(0xFFFFE9D9),
-                          fontWeight: FontWeight.w700,
-                        ),
+            ),
+            Semantics(
+              key: ValueKey('open-card:${song.songKey}'),
+              button: true,
+              label: 'Open ${song.title}',
+              child: InkWell(onTap: onOpen),
+            ),
+            Positioned(
+              top: 10,
+              left: 18,
+              right: 10,
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.layers_rounded,
+                    color: SpotifyColors.mint,
+                    size: 19,
+                  ),
+                  const SizedBox(width: 7),
+                  const Expanded(
+                    child: Text(
+                      'Walk-In Stack',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
                       ),
                     ),
                   ),
-                ),
+                  if (total > 1) ...[
+                    Text(
+                      '$position / $total',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Colors.white,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    IconButton(
+                      tooltip: 'Next card',
+                      onPressed: onNext,
+                      style: IconButton.styleFrom(
+                        backgroundColor: const Color(0x4D050923),
+                        foregroundColor: Colors.white,
+                      ),
+                      icon: const Icon(Icons.arrow_forward_rounded, size: 20),
+                    ),
+                  ],
+                ],
               ),
-              Positioned(
-                top: 10,
-                right: 10,
-                child: IconButton.filled(
-                  onPressed: onPlay,
-                  tooltip: playing
-                      ? 'Pause ${song.title}'
-                      : 'Play ${song.title}',
-                  style: IconButton.styleFrom(
-                    minimumSize: const Size(46, 46),
-                    backgroundColor: SpotifyColors.accentFill,
-                    foregroundColor: SpotifyColors.onFill,
-                  ),
-                  icon: AnimatedSwitcher(
-                    duration: MediaQuery.disableAnimationsOf(context)
-                        ? Duration.zero
-                        : const Duration(milliseconds: 140),
-                    child: Icon(
-                      playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                      key: ValueKey(playing),
-                      size: 25,
+            ),
+            Positioned(
+              left: 19,
+              right: 16,
+              bottom: 17,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    child: IgnorePointer(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            song.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 28,
+                              height: 1.06,
+                              letterSpacing: -.85,
+                              fontWeight: FontWeight.w800,
+                              shadows: [
+                                Shadow(color: Colors.black54, blurRadius: 10),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            song.artist,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Color(0xFFE4E7F6),
+                              fontSize: 15,
+                              height: 1.12,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-              ),
-              Positioned(
-                bottom: 15,
-                left: 16,
-                right: 16,
-                child: IgnorePointer(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        song.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 21,
-                          height: 1.09,
-                          fontWeight: FontWeight.w800,
-                        ),
+                  const SizedBox(width: 10),
+                  IconButton.filled(
+                    onPressed: onPlay,
+                    tooltip: playing
+                        ? 'Pause ${song.title}'
+                        : 'Play ${song.title}',
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size.square(55),
+                      backgroundColor: SpotifyColors.accentFill,
+                      foregroundColor: SpotifyColors.onFill,
+                    ),
+                    icon: AnimatedSwitcher(
+                      duration: MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : const Duration(milliseconds: 160),
+                      child: Icon(
+                        playing
+                            ? Icons.pause_rounded
+                            : Icons.play_arrow_rounded,
+                        key: ValueKey(playing),
+                        size: 32,
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        song.artist,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Color(0xFFEEE2D7),
-                          fontSize: 13,
-                          height: 1.12,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
-                ),
+                ],
               ),
-            ],
+            ),
           ],
-        ),
+        ],
       ),
     );
   }

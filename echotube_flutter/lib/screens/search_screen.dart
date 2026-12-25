@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:record/record.dart';
 
@@ -11,6 +10,10 @@ import '../services/smart_search_service.dart';
 import '../state/app_controller.dart';
 import '../theme/spotify_theme.dart';
 import '../widgets/youtube_import_sheet.dart';
+import '../widgets/album_art.dart';
+import '../widgets/music_ui.dart';
+import '../widgets/peaceful_music_card.dart';
+import 'peaceful_music_screen.dart';
 
 class SearchScreen extends StatefulWidget {
   const SearchScreen({super.key, required this.controller});
@@ -49,6 +52,8 @@ class _SearchScreenState extends State<SearchScreen> {
       return;
     }
 
+    _searchGeneration++;
+    setState(() => _isSearching = true);
     _debounce = Timer(const Duration(milliseconds: 400), () {
       _performSearch(trimmed);
     });
@@ -228,7 +233,7 @@ class _SearchScreenState extends State<SearchScreen> {
                         alreadyHere
                             ? Icons.check_circle_rounded
                             : Icons.add_circle_outline_rounded,
-                        color: alreadyHere ? SpotifyColors.spotifyGreen : null,
+                        color: alreadyHere ? SpotifyColors.accent : null,
                       ),
                       onTap: () async {
                         Navigator.of(ctx).pop();
@@ -313,30 +318,29 @@ class _SearchScreenState extends State<SearchScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Search',
-                    style: Theme.of(context).textTheme.headlineSmall,
+          if (MediaQuery.viewInsetsOf(context).bottom == 0 ||
+              MediaQuery.sizeOf(context).height > 520)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Search',
+                      style: Theme.of(context).textTheme.headlineSmall,
+                    ),
                   ),
-                ),
-                IconButton(
-                  onPressed: () =>
-                      showYouTubeImportSheet(context, widget.controller),
-                  icon: Icon(
-                    Icons.playlist_add_rounded,
-                    color: SpotifyColors.orangeAccent,
+                  RoundAction(
+                    icon: Icons.playlist_add_rounded,
+                    label: 'Import a playlist',
+                    onTap: () =>
+                        showYouTubeImportSheet(context, widget.controller),
                   ),
-                  tooltip: 'Import a playlist',
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.symmetric(horizontal: 20),
             child: TextField(
               controller: _textController,
               onChanged: _onQueryChanged,
@@ -370,19 +374,13 @@ class _SearchScreenState extends State<SearchScreen> {
                       onPressed: _openAudioSearch,
                       icon: Icon(
                         Icons.mic_rounded,
-                        color: SpotifyColors.orangeAccent,
+                        color: SpotifyColors.accent,
                       ),
                       tooltip: 'Hum or Identify Song',
                     ),
                   ],
                 ),
-                filled: true,
                 fillColor: SpotifyColors.surface,
-                contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide.none,
-                ),
               ),
             ),
           ),
@@ -399,7 +397,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 : _isSearching
                 ? Center(
                     child: CircularProgressIndicator(
-                      color: SpotifyColors.spotifyGreen,
+                      color: SpotifyColors.accent,
                     ),
                   )
                 : _error != null
@@ -462,144 +460,62 @@ class _BrowseMoodsGrid extends StatelessWidget {
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
-        final cards = <_BrowseCardData>[
-          _BrowseCardData(
-            title: 'Happy',
-            subtitle: 'Play mood mix',
-            color: SpotifyColors.happy,
-            isMood: true,
-          ),
-          _BrowseCardData(
-            title: 'Lonely',
-            subtitle: 'Play mood mix',
-            color: SpotifyColors.lonely,
-            isMood: true,
-          ),
-          _BrowseCardData(
-            title: 'Enjoyment',
-            subtitle: 'Play mood mix',
-            color: SpotifyColors.enjoyment,
-            isMood: true,
-          ),
-          ...controller.topGenres
-              .take(5)
-              .toList()
-              .asMap()
-              .entries
-              .map(
-                (entry) => _BrowseCardData(
-                  title: entry.value,
-                  subtitle: 'Your top genre',
-                  color: _genreColors[entry.key % _genreColors.length],
-                  isMood: false,
+        final genres = controller.topGenres.take(8).toList();
+        final text = Theme.of(context).textTheme;
+        return ListView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.fromLTRB(20, 6, 20, 22),
+          children: [
+            Text('Browse by mood', style: text.titleLarge),
+            const SizedBox(height: 14),
+            for (final category in kCategories)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: SizedBox(
+                  height: 105 + MediaQuery.textScalerOf(context).scale(17) * 2,
+                  child: MoodTile(
+                    title: category,
+                    subtitle:
+                        '${controller.songsForCategory(category).length} songs',
+                    onTap: () =>
+                        controller.playCategory(category, shuffle: true),
+                  ),
                 ),
               ),
-        ];
-
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
-          children: [
-            Text(
-              'Browse moods and genres',
-              style: TextStyle(
-                color: SpotifyColors.textPrimary,
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
+            PeacefulMusicCard(
+              animate: !controller.isBatterySaver,
+              onTap: () => Navigator.of(context).push(
+                PeacefulMusicScreen.route(
+                  controller: controller,
+                  reduceMotion:
+                      controller.isBatterySaver ||
+                      MediaQuery.disableAnimationsOf(context),
+                  onPlaybackOpened: () {},
+                ),
               ),
             ),
-            const SizedBox(height: 12),
-            GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: cards.length,
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: MediaQuery.sizeOf(context).width >= 680 ? 3 : 2,
-                mainAxisSpacing: 10,
-                crossAxisSpacing: 10,
-                mainAxisExtent:
-                    76 + MediaQuery.textScalerOf(context).scale(16) * 2.85,
+            if (genres.isNotEmpty) ...[
+              const SizedBox(height: 24),
+              Text('Your top genres', style: text.titleLarge),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final genre in genres)
+                    ActionChip(
+                      avatar: const Icon(Icons.north_east_rounded, size: 17),
+                      label: Text(genre),
+                      onPressed: () => onSearchGenre(genre),
+                    ),
+                ],
               ),
-              itemBuilder: (_, index) {
-                final card = cards[index];
-                return Material(
-                  color: Color.alphaBlend(
-                    card.color.withValues(
-                      alpha: SpotifyColors.isDark ? .23 : .17,
-                    ),
-                    SpotifyColors.surface,
-                  ),
-                  borderRadius: BorderRadius.circular(15),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: () {
-                      if (card.isMood) {
-                        controller.playCategory(card.title, shuffle: true);
-                      } else {
-                        onSearchGenre(card.title);
-                      }
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Flexible(
-                            child: Text(
-                              card.title,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: SpotifyColors.textPrimary,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                          Text(
-                            card.subtitle,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: SpotifyColors.textSecondary,
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
+            ],
           ],
         );
       },
     );
   }
-
-  static const List<Color> _genreColors = [
-    Color(0xFF0D9488),
-    Color(0xFFE11D48),
-    Color(0xFF7C3AED),
-    Color(0xFF2563EB),
-    Color(0xFFD97706),
-  ];
-}
-
-class _BrowseCardData {
-  const _BrowseCardData({
-    required this.title,
-    required this.subtitle,
-    required this.color,
-    required this.isMood,
-  });
-
-  final String title;
-  final String subtitle;
-  final Color color;
-  final bool isMood;
 }
 
 class _SearchTrackTile extends StatelessWidget {
@@ -619,7 +535,6 @@ class _SearchTrackTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final url = (track.imageUrl ?? '').trim();
     final isSaved = savedCategory != null && savedCategory!.isNotEmpty;
     final subtitleParts = <String>[
       track.artist,
@@ -634,14 +549,12 @@ class _SearchTrackTile extends StatelessWidget {
         child: SizedBox(
           width: 48,
           height: 48,
-          child: url.isNotEmpty
-              ? CachedNetworkImage(
-                  imageUrl: url,
-                  fit: BoxFit.cover,
-                  placeholder: (_, _) => _fallback(),
-                  errorWidget: (_, _, _) => _fallback(),
-                )
-              : _fallback(),
+          child: AlbumArt(
+            url: track.imageUrl,
+            identity: Song.computeKey(track.title, track.artist),
+            accent: moodColor(savedCategory ?? ''),
+            decodeWidth: 144,
+          ),
         ),
       ),
       title: Text(
@@ -658,9 +571,7 @@ class _SearchTrackTile extends StatelessWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
-          color: isSaved
-              ? SpotifyColors.orangeAccent
-              : SpotifyColors.textSecondary,
+          color: isSaved ? SpotifyColors.accent : SpotifyColors.textSecondary,
         ),
       ),
       trailing: IconButton(
@@ -672,18 +583,9 @@ class _SearchTrackTile extends StatelessWidget {
           isSaved
               ? Icons.check_circle_rounded
               : Icons.add_circle_outline_rounded,
-          color: isSaved
-              ? SpotifyColors.spotifyGreen
-              : SpotifyColors.orangeAccent,
+          color: SpotifyColors.accent,
         ),
       ),
-    );
-  }
-
-  Widget _fallback() {
-    return Container(
-      color: SpotifyColors.elevated,
-      child: Icon(Icons.music_note_rounded, color: SpotifyColors.textSecondary),
     );
   }
 }
@@ -833,24 +735,24 @@ class _AudioSearchModalState extends State<_AudioSearchModal> {
               height: 78 + (_isRecording ? _level * 26 : 0),
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: SpotifyColors.orangeAccent.withValues(
+                color: SpotifyColors.accent.withValues(
                   alpha: _isRecording ? 0.24 : 0.14,
                 ),
-                border: Border.all(color: SpotifyColors.orangeAccent, width: 2),
+                border: Border.all(color: SpotifyColors.accent, width: 2),
               ),
               child: _isIdentifying
                   ? Padding(
                       padding: const EdgeInsets.all(22),
                       child: CircularProgressIndicator(
                         strokeWidth: 3,
-                        color: SpotifyColors.orangeAccent,
+                        color: SpotifyColors.accent,
                       ),
                     )
                   : Icon(
                       _error != null
                           ? Icons.mic_off_rounded
                           : Icons.graphic_eq_rounded,
-                      color: SpotifyColors.orangeAccent,
+                      color: SpotifyColors.accent,
                       size: 36,
                     ),
             ),
@@ -900,7 +802,7 @@ class _AudioSearchModalState extends State<_AudioSearchModal> {
                 if (_isRecording)
                   FilledButton.icon(
                     style: FilledButton.styleFrom(
-                      backgroundColor: SpotifyColors.orangeAccent,
+                      backgroundColor: SpotifyColors.accent,
                       foregroundColor: SpotifyColors.onAccent,
                     ),
                     onPressed: _secondsLeft <= (_maxListenSeconds - 3)
@@ -912,7 +814,7 @@ class _AudioSearchModalState extends State<_AudioSearchModal> {
                 else if (!_isIdentifying)
                   FilledButton.icon(
                     style: FilledButton.styleFrom(
-                      backgroundColor: SpotifyColors.orangeAccent,
+                      backgroundColor: SpotifyColors.accent,
                       foregroundColor: SpotifyColors.onAccent,
                     ),
                     onPressed: _beginListening,

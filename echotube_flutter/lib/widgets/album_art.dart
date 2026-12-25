@@ -5,10 +5,13 @@ import 'dart:ui' as ui;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
+import 'soundscape.dart';
+
 class AlbumArt extends StatelessWidget {
   const AlbumArt({
     super.key,
     this.url,
+    this.identity = '',
     required this.accent,
     this.decodeWidth = 640,
   });
@@ -16,11 +19,15 @@ class AlbumArt extends StatelessWidget {
   final String? url;
   final Color accent;
   final int decodeWidth;
+  final String identity;
 
   @override
   Widget build(BuildContext context) {
     final address = url?.trim();
-    final fallback = CustomPaint(painter: _SleevePainter(accent));
+    final fallback = Soundscape(
+      accent: accent,
+      identity: identity.isEmpty ? address ?? '' : identity,
+    );
     if (address == null || address.isEmpty) return fallback;
     return CachedNetworkImage(
       imageUrl: address,
@@ -33,47 +40,6 @@ class AlbumArt extends StatelessWidget {
       errorWidget: (_, _, _) => fallback,
     );
   }
-}
-
-class _SleevePainter extends CustomPainter {
-  const _SleevePainter(this.accent);
-  final Color accent;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    final edge = Color.lerp(const Color(0xFF252020), accent, .37)!;
-    final ink = Color.lerp(const Color(0xFF151215), accent, .15)!;
-    canvas.drawRect(rect, Paint()..color = edge);
-    final center = Offset(size.width * .69, size.height * .44);
-    final radius = size.shortestSide * .46;
-    final paint = Paint()..color = ink;
-    canvas.drawCircle(center, radius, paint);
-    paint.style = PaintingStyle.stroke;
-    paint.strokeWidth = math.max(.65, size.shortestSide / 300);
-    for (var ring = 0; ring < 16; ring++) {
-      paint.color = Colors.white.withValues(alpha: ring % 4 == 0 ? .16 : .065);
-      final r = radius * (.31 + ring * .043);
-      canvas.drawCircle(center, r, paint);
-    }
-    paint.style = PaintingStyle.fill;
-    paint.color = Color.lerp(accent, const Color(0xFFE8D4B4), .30)!;
-    canvas.drawCircle(center, radius * .25, paint);
-    paint.color = ink;
-    canvas.drawCircle(center, math.max(1, radius * .034), paint);
-    if (size.width > 100) {
-      paint.color = Colors.white.withValues(alpha: .28);
-      final line = size.width * .15;
-      for (var n = 0; n < 3; n++) {
-        final start = Offset(size.width * .075, size.height * (.32 + n * .038));
-        canvas.drawLine(start, start + Offset(line * (1 - n * .18), 0), paint);
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(_SleevePainter oldDelegate) =>
-      oldDelegate.accent != accent;
 }
 
 /// Samples a downscaled copy of an album image. Only color values are cached.

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../models/song.dart';
 import '../services/jiosaavn_service.dart';
+import '../theme/spotify_theme.dart';
+import '../widgets/music_ui.dart';
 
 class FavoriteArtistsScreen extends StatefulWidget {
   const FavoriteArtistsScreen({
@@ -43,19 +45,52 @@ class _ArtistPortraitState extends State<_ArtistPortrait> {
 
   @override
   Widget build(BuildContext context) {
+    final name = widget.artist;
+    final parts = name.split(RegExp(r'\s+')).where((p) => p.isNotEmpty);
+    final initials = parts
+        .take(2)
+        .map((part) => part.characters.first)
+        .join()
+        .toUpperCase();
+    final accent = [
+      SpotifyColors.happy,
+      SpotifyColors.lonely,
+      SpotifyColors.enjoyment,
+      SpotifyColors.mint,
+    ][name.runes.fold<int>(0, (a, b) => a + b) % 4];
+    final fallback = DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [accent, Color.lerp(accent, Colors.white, .48)!],
+        ),
+      ),
+      child: Center(
+        child: Text(
+          initials,
+          textScaler: TextScaler.noScaling,
+          style: const TextStyle(
+            fontSize: 24,
+            letterSpacing: -1,
+            fontWeight: FontWeight.w800,
+            color: Color(0xFF171B30),
+          ),
+        ),
+      ),
+    );
     return ClipOval(
       child: FutureBuilder<String?>(
         future: portrait,
         builder: (_, snapshot) {
           final url = snapshot.data;
           if (url == null || url.isEmpty) {
-            return const Icon(Icons.person_rounded, size: 44);
+            return fallback;
           }
           return Image.network(
             url,
             fit: BoxFit.cover,
-            errorBuilder: (_, _, _) =>
-                const Icon(Icons.person_rounded, size: 44),
+            errorBuilder: (_, _, _) => fallback,
           );
         },
       ),
@@ -156,14 +191,19 @@ class _FavoriteArtistsScreenState extends State<FavoriteArtistsScreen> {
                         tooltip: 'Back',
                         onPressed: () => Navigator.maybePop(context),
                         icon: const Icon(Icons.arrow_back_rounded),
+                      )
+                    else
+                      const Padding(
+                        padding: EdgeInsets.only(bottom: 20),
+                        child: EchoWordmark(),
                       ),
-                    Text(
-                      'Who do you love listening to?',
-                      style: text.headlineSmall,
-                    ),
+                    Text('Find your sound', style: text.headlineSmall),
                     const SizedBox(height: 8),
-                    const Text(
-                      'Choose your favorite artists. We will find new music for you.',
+                    Text(
+                      'Pick the moods and artists you love.',
+                      style: text.bodyLarge?.copyWith(
+                        color: SpotifyColors.textSecondary,
+                      ),
                     ),
                     const SizedBox(height: 16),
                     Wrap(
@@ -172,15 +212,17 @@ class _FavoriteArtistsScreenState extends State<FavoriteArtistsScreen> {
                       children: [
                         for (final mood in [
                           ('Happy', 'Happy', Icons.wb_sunny_outlined),
-                          (
-                            'Lonely',
-                            'Calm / emotional',
-                            Icons.nights_stay_outlined,
-                          ),
+                          ('Lonely', 'Calm', Icons.nights_stay_outlined),
                           ('Enjoyment', 'Energetic', Icons.bolt_rounded),
                         ])
                           FilterChip(
-                            avatar: Icon(mood.$3, size: 18),
+                            avatar: Icon(
+                              mood.$3,
+                              size: 18,
+                              color: moods.contains(mood.$1)
+                                  ? colors.onPrimary
+                                  : colors.primary,
+                            ),
                             label: Text(mood.$2),
                             selected: moods.contains(mood.$1),
                             onSelected: saving
@@ -200,7 +242,7 @@ class _FavoriteArtistsScreenState extends State<FavoriteArtistsScreen> {
                       controller: search,
                       decoration: const InputDecoration(
                         prefixIcon: Icon(Icons.search),
-                        hintText: 'Search or enter any artist',
+                        hintText: 'Search or add an artist',
                       ),
                       onChanged: (text) => setState(() => query = text.trim()),
                     ),
@@ -261,8 +303,8 @@ class _FavoriteArtistsScreenState extends State<FavoriteArtistsScreen> {
                                 duration: reduced
                                     ? Duration.zero
                                     : const Duration(milliseconds: 180),
-                                width: 84,
-                                height: 84,
+                                width: 88,
+                                height: 88,
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
                                   color: colors.surfaceContainerHighest,
@@ -300,7 +342,10 @@ class _FavoriteArtistsScreenState extends State<FavoriteArtistsScreen> {
                           const SizedBox(height: 6),
                           Text(
                             name,
-                            style: text.bodyMedium,
+                            style: text.bodySmall?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: chosen ? colors.primary : colors.onSurface,
+                            ),
                             textAlign: TextAlign.center,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,

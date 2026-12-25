@@ -202,7 +202,33 @@ class _YouTubeImportSheetState extends State<_YouTubeImportSheet> {
                             ],
                           ),
                           if (added == null) ...[
-                            const SizedBox(height: 10),
+                            if (MediaQuery.sizeOf(context).height >= 680 &&
+                                _tracks.isEmpty) ...[
+                              const SizedBox(height: 10),
+                              Container(
+                                padding: const EdgeInsets.all(16),
+                                decoration: BoxDecoration(
+                                  color: SpotifyColors.accentSurface,
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.playlist_add_rounded,
+                                      size: 32,
+                                      color: SpotifyColors.accent,
+                                    ),
+                                    const SizedBox(width: 14),
+                                    const Expanded(
+                                      child: Text(
+                                        'Paste a YouTube playlist or Mix link, then choose the songs to save.',
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 18),
                             TextField(
                               controller: _input,
                               enabled: !_busy,
@@ -211,7 +237,7 @@ class _YouTubeImportSheetState extends State<_YouTubeImportSheet> {
                               onSubmitted: (_) => _fetch(),
                               decoration: InputDecoration(
                                 labelText: 'YouTube link',
-                                border: const OutlineInputBorder(),
+                                prefixIcon: const Icon(Icons.link_rounded),
                                 suffixIcon: IconButton(
                                   tooltip: 'Paste clipboard',
                                   onPressed: _busy ? null : _paste,
@@ -219,7 +245,7 @@ class _YouTubeImportSheetState extends State<_YouTubeImportSheet> {
                                 ),
                               ),
                             ),
-                            const SizedBox(height: 10),
+                            const SizedBox(height: 16),
                             SizedBox(
                               width: double.infinity,
                               child: FilledButton.icon(
@@ -259,7 +285,7 @@ class _YouTubeImportSheetState extends State<_YouTubeImportSheet> {
                               contentPadding: EdgeInsets.zero,
                               leading: Icon(
                                 Icons.check_circle_outline_rounded,
-                                color: SpotifyColors.orangeAccent,
+                                color: SpotifyColors.accent,
                               ),
                               title: Text(
                                 added > 0

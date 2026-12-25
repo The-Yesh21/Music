@@ -13,10 +13,7 @@ import '../theme/spotify_theme.dart';
 import '../widgets/youtube_import_sheet.dart';
 
 class SearchScreen extends StatefulWidget {
-  const SearchScreen({
-    super.key,
-    required this.controller,
-  });
+  const SearchScreen({super.key, required this.controller});
 
   final AppController controller;
 
@@ -205,54 +202,54 @@ class _SearchScreenState extends State<SearchScreen> {
                   ),
                 ),
                 const SizedBox(height: 16),
-                ...kCategories.map(
-                  (category) {
-                    final alreadyHere = existing?.category == category;
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: ListTile(
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        tileColor: SpotifyColors.elevated,
-                        leading: CircleAvatar(
-                          backgroundColor:
-                              moodColor(category).withValues(alpha: 0.2),
-                          child: Icon(
-                            Icons.library_music_rounded,
-                            color: moodColor(category),
-                            size: 20,
-                          ),
-                        ),
-                        title: Text(
-                          category,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        trailing: Icon(
-                          alreadyHere
-                              ? Icons.check_circle_rounded
-                              : Icons.add_circle_outline_rounded,
-                          color: alreadyHere ? SpotifyColors.spotifyGreen : null,
-                        ),
-                        onTap: () async {
-                          Navigator.of(ctx).pop();
-                          await widget.controller
-                              .addSearchTrackToCategory(track, category);
-                          if (!mounted) return;
-                          ScaffoldMessenger.of(context)
-                            ..hideCurrentSnackBar()
-                            ..showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  'Saved "${track.title}" to $category',
-                                ),
-                              ),
-                            );
-                        },
+                ...kCategories.map((category) {
+                  final alreadyHere = existing?.category == category;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: ListTile(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
                       ),
-                    );
-                  },
-                ),
+                      tileColor: SpotifyColors.elevated,
+                      leading: CircleAvatar(
+                        backgroundColor: moodColor(category)
+                            .withValues(alpha: 0.2),
+                        child: Icon(
+                          Icons.library_music_rounded,
+                          color: moodColor(category),
+                          size: 20,
+                        ),
+                      ),
+                      title: Text(
+                        category,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      trailing: Icon(
+                        alreadyHere
+                            ? Icons.check_circle_rounded
+                            : Icons.add_circle_outline_rounded,
+                        color: alreadyHere ? SpotifyColors.spotifyGreen : null,
+                      ),
+                      onTap: () async {
+                        Navigator.of(ctx).pop();
+                        await widget.controller.addSearchTrackToCategory(
+                          track,
+                          category,
+                        );
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context)
+                          ..hideCurrentSnackBar()
+                          ..showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Saved "${track.title}" to $category',
+                              ),
+                            ),
+                          );
+                      },
+                    ),
+                  );
+                }),
                 if (existing != null) ...[
                   const SizedBox(height: 4),
                   ListTile(
@@ -323,29 +320,17 @@ class _SearchScreenState extends State<SearchScreen> {
                 Expanded(
                   child: Text(
                     'Search',
-                    style: TextStyle(
-                      color: SpotifyColors.textPrimary,
-                      fontSize: 24,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: Theme.of(context).textTheme.headlineSmall,
                   ),
                 ),
-                TextButton.icon(
+                IconButton(
                   onPressed: () =>
                       showYouTubeImportSheet(context, widget.controller),
                   icon: Icon(
                     Icons.playlist_add_rounded,
-                    size: 18,
                     color: SpotifyColors.orangeAccent,
                   ),
-                  label: Text(
-                    'YT Playlist',
-                    style: TextStyle(
-                      color: SpotifyColors.orangeAccent,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 12.5,
-                    ),
-                  ),
+                  tooltip: 'Import a playlist',
                 ),
               ],
             ),
@@ -355,17 +340,17 @@ class _SearchScreenState extends State<SearchScreen> {
             child: TextField(
               controller: _textController,
               onChanged: _onQueryChanged,
-              style: const TextStyle(
-                color: Colors.black,
+              style: TextStyle(
+                color: SpotifyColors.textPrimary,
                 fontWeight: FontWeight.w500,
               ),
               decoration: InputDecoration(
-                hintText: 'Search songs, artists, or lyrics...',
-                hintStyle: TextStyle(
-                  color: Colors.black.withValues(alpha: 0.65),
-                  fontWeight: FontWeight.w500,
+                hintText: 'Songs, artists, or lyrics',
+                hintStyle: TextStyle(color: SpotifyColors.textSecondary),
+                prefixIcon: Icon(
+                  Icons.search_rounded,
+                  color: SpotifyColors.textSecondary,
                 ),
-                prefixIcon: const Icon(Icons.search_rounded, color: Colors.black),
                 suffixIcon: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -375,7 +360,10 @@ class _SearchScreenState extends State<SearchScreen> {
                           _textController.clear();
                           _onQueryChanged('');
                         },
-                        icon: const Icon(Icons.close_rounded, color: Colors.black),
+                        icon: Icon(
+                          Icons.close_rounded,
+                          color: SpotifyColors.textSecondary,
+                        ),
                         tooltip: 'Clear search',
                       ),
                     IconButton(
@@ -389,10 +377,10 @@ class _SearchScreenState extends State<SearchScreen> {
                   ],
                 ),
                 filled: true,
-                fillColor: Colors.white,
+                fillColor: SpotifyColors.surface,
                 contentPadding: const EdgeInsets.symmetric(vertical: 12),
                 border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(14),
                   borderSide: BorderSide.none,
                 ),
               ),
@@ -409,56 +397,50 @@ class _SearchScreenState extends State<SearchScreen> {
                     },
                   )
                 : _isSearching
-                    ? Center(
-                        child: CircularProgressIndicator(
-                          color: SpotifyColors.spotifyGreen,
-                        ),
-                      )
-                    : _error != null
-                        ? Center(
-                            child: Padding(
-                              padding: const EdgeInsets.all(24),
-                              child: Text(
-                                _error!,
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  color: SpotifyColors.textSecondary,
-                                ),
-                              ),
-                            ),
-                          )
-                        : _results.isEmpty
-                            ? Center(
-                                child: Text(
-                                  'No matching tracks found',
-                                  style: TextStyle(
-                                    color: SpotifyColors.textSecondary,
-                                  ),
-                                ),
-                              )
-                            : ListenableBuilder(
-                                listenable: widget.controller,
-                                builder: (_, _) {
-                                  return ListView.builder(
-                                    padding: const EdgeInsets.only(bottom: 130),
-                                    itemCount: _results.length,
-                                    itemBuilder: (_, index) {
-                                      final item = _results[index];
-                                      final saved = widget.controller
-                                          .findLibrarySongForTrack(item.track);
-                                      return _SearchTrackTile(
-                                        track: item.track,
-                                        sourceLabel: item.sourceLabel,
-                                        savedCategory: saved?.category,
-                                        onTap: () =>
-                                            _playSearchResult(item.track),
-                                        onAddTap: () =>
-                                            _showAddToMoodSheet(item.track),
-                                      );
-                                    },
-                                  );
-                                },
-                              ),
+                ? Center(
+                    child: CircularProgressIndicator(
+                      color: SpotifyColors.spotifyGreen,
+                    ),
+                  )
+                : _error != null
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        _error!,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: SpotifyColors.textSecondary),
+                      ),
+                    ),
+                  )
+                : _results.isEmpty
+                ? Center(
+                    child: Text(
+                      'No matching tracks found',
+                      style: TextStyle(color: SpotifyColors.textSecondary),
+                    ),
+                  )
+                : ListenableBuilder(
+                    listenable: widget.controller,
+                    builder: (_, _) {
+                      return ListView.builder(
+                        padding: const EdgeInsets.only(bottom: 20),
+                        itemCount: _results.length,
+                        itemBuilder: (_, index) {
+                          final item = _results[index];
+                          final saved = widget.controller
+                              .findLibrarySongForTrack(item.track);
+                          return _SearchTrackTile(
+                            track: item.track,
+                            sourceLabel: item.sourceLabel,
+                            savedCategory: saved?.category,
+                            onTap: () => _playSearchResult(item.track),
+                            onAddTap: () => _showAddToMoodSheet(item.track),
+                          );
+                        },
+                      );
+                    },
+                  ),
           ),
         ],
       ),
@@ -499,7 +481,12 @@ class _BrowseMoodsGrid extends StatelessWidget {
             color: SpotifyColors.enjoyment,
             isMood: true,
           ),
-          ...controller.topGenres.take(5).toList().asMap().entries.map(
+          ...controller.topGenres
+              .take(5)
+              .toList()
+              .asMap()
+              .entries
+              .map(
                 (entry) => _BrowseCardData(
                   title: entry.value,
                   subtitle: 'Your top genre',
@@ -510,10 +497,10 @@ class _BrowseMoodsGrid extends StatelessWidget {
         ];
 
         return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 130),
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
           children: [
             Text(
-              'Browse Moods & Genres',
+              'Browse moods and genres',
               style: TextStyle(
                 color: SpotifyColors.textPrimary,
                 fontSize: 16,
@@ -525,17 +512,23 @@ class _BrowseMoodsGrid extends StatelessWidget {
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               itemCount: cards.length,
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 2,
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: MediaQuery.sizeOf(context).width >= 680 ? 3 : 2,
                 mainAxisSpacing: 10,
                 crossAxisSpacing: 10,
-                childAspectRatio: 1.75,
+                mainAxisExtent:
+                    76 + MediaQuery.textScalerOf(context).scale(16) * 2.85,
               ),
               itemBuilder: (_, index) {
                 final card = cards[index];
                 return Material(
-                  color: card.color,
-                  borderRadius: BorderRadius.circular(8),
+                  color: Color.alphaBlend(
+                    card.color.withValues(
+                      alpha: SpotifyColors.isDark ? .23 : .17,
+                    ),
+                    SpotifyColors.surface,
+                  ),
+                  borderRadius: BorderRadius.circular(15),
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
                     onTap: () {
@@ -551,20 +544,24 @@ class _BrowseMoodsGrid extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            card.title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
+                          Flexible(
+                            child: Text(
+                              card.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: SpotifyColors.textPrimary,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
                           Text(
                             card.subtitle,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.85),
+                              color: SpotifyColors.textSecondary,
                               fontSize: 11.5,
                               fontWeight: FontWeight.w500,
                             ),
@@ -668,7 +665,9 @@ class _SearchTrackTile extends StatelessWidget {
       ),
       trailing: IconButton(
         onPressed: onAddTap,
-        tooltip: isSaved ? 'In $savedCategory • Change playlist' : 'Add to playlist',
+        tooltip: isSaved
+            ? 'In $savedCategory • Change playlist'
+            : 'Add to playlist',
         icon: Icon(
           isSaved
               ? Icons.check_circle_rounded
@@ -684,10 +683,7 @@ class _SearchTrackTile extends StatelessWidget {
   Widget _fallback() {
     return Container(
       color: SpotifyColors.elevated,
-      child: Icon(
-        Icons.music_note_rounded,
-        color: SpotifyColors.textSecondary,
-      ),
+      child: Icon(Icons.music_note_rounded, color: SpotifyColors.textSecondary),
     );
   }
 }
@@ -736,8 +732,8 @@ class _AudioSearchModalState extends State<_AudioSearchModal> {
     });
 
     try {
-      final path =
-          await AudioRecognitionService.instance.createTempSnippetPath();
+      final path = await AudioRecognitionService.instance
+          .createTempSnippetPath();
       _snippetPath = path;
       await AudioRecognitionService.instance.startRecording(
         _recorder,
@@ -747,11 +743,11 @@ class _AudioSearchModalState extends State<_AudioSearchModal> {
       _ampSub = _recorder
           .onAmplitudeChanged(const Duration(milliseconds: 120))
           .listen((amp) {
-        if (!mounted) return;
-        // Convert dBFS (~ -50..0) to 0.0..1.0 bar scale.
-        final norm = ((amp.current + 50.0) / 50.0).clamp(0.05, 1.0);
-        setState(() => _level = norm);
-      });
+            if (!mounted) return;
+            // Convert dBFS (~ -50..0) to 0.0..1.0 bar scale.
+            final norm = ((amp.current + 50.0) / 50.0).clamp(0.05, 1.0);
+            setState(() => _level = norm);
+          });
 
       _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
         if (!mounted) {
@@ -792,13 +788,15 @@ class _AudioSearchModalState extends State<_AudioSearchModal> {
         throw const AudioRecognitionException('No recording file captured.');
       }
 
-      final match =
-          await AudioRecognitionService.instance.identifyAudioFile(stoppedPath);
+      final match = await AudioRecognitionService.instance.identifyAudioFile(
+        stoppedPath,
+      );
       if (!mounted) return;
       if (match == null) {
         setState(() {
           _isIdentifying = false;
-          _error = 'No song match found. Try humming louder or closer to the audio.';
+          _error =
+              'No song match found. Try humming louder or closer to the audio.';
         });
         return;
       }
@@ -838,10 +836,7 @@ class _AudioSearchModalState extends State<_AudioSearchModal> {
                 color: SpotifyColors.orangeAccent.withValues(
                   alpha: _isRecording ? 0.24 : 0.14,
                 ),
-                border: Border.all(
-                  color: SpotifyColors.orangeAccent,
-                  width: 2,
-                ),
+                border: Border.all(color: SpotifyColors.orangeAccent, width: 2),
               ),
               child: _isIdentifying
                   ? Padding(
@@ -864,8 +859,8 @@ class _AudioSearchModalState extends State<_AudioSearchModal> {
               _isIdentifying
                   ? 'Identifying melody...'
                   : _isRecording
-                      ? 'Play, sing, or hum (${_secondsLeft}s)'
-                      : 'Could not identify song',
+                  ? 'Play, sing, or hum (${_secondsLeft}s)'
+                  : 'Could not identify song',
               style: TextStyle(
                 color: SpotifyColors.textPrimary,
                 fontSize: 18,

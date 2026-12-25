@@ -519,25 +519,37 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Essential Classics'),
-                        subtitle: Text(
-                          !_saved
-                              ? '${_uploads.length} uploads · Open playlist on YouTube'
-                              : 'Showing the saved catalog · ${_uploads.length} uploads',
-                        ),
-                        trailing: const Icon(Icons.open_in_new_rounded),
-                        onTap: () => _openYouTube(
-                          Uri.https('www.youtube.com', '/playlist', {
-                            'list': _uploadsPlaylist,
-                          }),
+                      Material(
+                        color: SpotifyColors.accentSurface,
+                        borderRadius: BorderRadius.circular(16),
+                        child: ListTile(
+                          leading: Icon(
+                            Icons.album_outlined,
+                            color: SpotifyColors.orangeAccent,
+                          ),
+                          title: Text(
+                            'Essential Classics',
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                          subtitle: Text(
+                            !_saved
+                                ? '${_uploads.length} uploads · Open playlist on YouTube'
+                                : 'Showing the saved catalog · ${_uploads.length} uploads',
+                          ),
+                          trailing: const Icon(Icons.open_in_new_rounded),
+                          onTap: () => _openYouTube(
+                            Uri.https('www.youtube.com', '/playlist', {
+                              'list': _uploadsPlaylist,
+                            }),
+                          ),
                         ),
                       ),
+                      const SizedBox(height: 12),
                       TextField(
                         decoration: const InputDecoration(
                           prefixIcon: Icon(Icons.search),
-                          hintText: 'Search all Essential Classics',
+                          hintText: 'Search Essential Classics',
+                          border: OutlineInputBorder(),
                         ),
                         onChanged: (value) =>
                             setState(() => _query = value.trim().toLowerCase()),

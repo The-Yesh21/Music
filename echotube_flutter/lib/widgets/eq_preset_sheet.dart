@@ -4,16 +4,13 @@ import '../services/audio_dsp_service.dart';
 import '../state/app_controller.dart';
 import '../theme/spotify_theme.dart';
 
-Future<void> showEqPresetSheet(
-  BuildContext context,
-  AppController controller,
-) {
+Future<void> showEqPresetSheet(BuildContext context, AppController controller) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     backgroundColor: SpotifyColors.surface,
     shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
     ),
     builder: (_) => _EqPresetSheet(dsp: controller.audioHandler.dsp),
   );
@@ -27,7 +24,9 @@ class _EqPresetSheet extends StatelessWidget {
   static String _formatHz(double hz) {
     if (hz >= 1000) {
       final k = hz / 1000;
-      return k == k.roundToDouble() ? '${k.toInt()}k' : '${k.toStringAsFixed(1)}k';
+      return k == k.roundToDouble()
+          ? '${k.toInt()}k'
+          : '${k.toStringAsFixed(1)}k';
     }
     return '${hz.round()}Hz';
   }
@@ -35,7 +34,7 @@ class _EqPresetSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
         child: ValueListenableBuilder<EqPreset>(
           valueListenable: dsp.presetNotifier,
@@ -44,7 +43,8 @@ class _EqPresetSheet extends StatelessWidget {
               valueListenable: dsp.loudnessNormNotifier,
               builder: (context, loudnessOn, _) {
                 return ValueListenableBuilder<
-                    List<({double centerHz, double gainDb})>>(
+                  List<({double centerHz, double gainDb})>
+                >(
                   valueListenable: dsp.activeBandsNotifier,
                   builder: (context, bands, _) {
                     return Column(
@@ -56,8 +56,9 @@ class _EqPresetSheet extends StatelessWidget {
                             width: 40,
                             height: 4,
                             decoration: BoxDecoration(
-                              color: SpotifyColors.textSecondary
-                                  .withValues(alpha: 0.4),
+                              color: SpotifyColors.textSecondary.withValues(
+                                alpha: 0.4,
+                              ),
                               borderRadius: BorderRadius.circular(2),
                             ),
                           ),
@@ -76,29 +77,32 @@ class _EqPresetSheet extends StatelessWidget {
                                 'Audio & Vocal Studio',
                                 style: TextStyle(
                                   color: SpotifyColors.textPrimary,
-                                  fontSize: 18,
+                                  fontSize: 21,
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
                             ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 9,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: SpotifyColors.elevated,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Text(
-                                activePreset.shortLabel,
-                                style: TextStyle(
-                                  color: SpotifyColors.accent,
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
+                            if (MediaQuery.textScalerOf(context).scale(14) <
+                                    19 &&
+                                MediaQuery.sizeOf(context).width >= 360)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: SpotifyColors.elevated,
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Text(
+                                  activePreset.shortLabel,
+                                  style: TextStyle(
+                                    color: SpotifyColors.accent,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                               ),
-                            ),
                           ],
                         ),
                         const SizedBox(height: 6),
@@ -120,20 +124,24 @@ class _EqPresetSheet extends StatelessWidget {
                             borderRadius: BorderRadius.circular(14),
                             border: Border.all(color: SpotifyColors.divider),
                           ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceAround,
+                          child: Wrap(
+                            alignment: WrapAlignment.spaceEvenly,
+                            spacing: 10,
+                            runSpacing: 12,
                             children: bands.map((band) {
-                              final normalized =
-                                  ((band.gainDb + 6.0) / 12.0).clamp(0.1, 1.0);
-                              final isVocalBand = band.centerHz >= 900 &&
-                                  band.centerHz <= 4500;
+                              final normalized = ((band.gainDb + 6.0) / 12.0)
+                                  .clamp(0.1, 1.0);
+                              final isVocalBand =
+                                  band.centerHz >= 900 && band.centerHz <= 4500;
                               final barColor = activePreset == EqPreset.flat
-                                  ? SpotifyColors.textSecondary
-                                      .withValues(alpha: 0.4)
+                                  ? SpotifyColors.textSecondary.withValues(
+                                      alpha: 0.4,
+                                    )
                                   : isVocalBand
-                                      ? SpotifyColors.accent
-                                      : SpotifyColors.textPrimary
-                                          .withValues(alpha: 0.8);
+                                  ? SpotifyColors.accent
+                                  : SpotifyColors.textPrimary.withValues(
+                                      alpha: 0.8,
+                                    );
                               return Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
@@ -155,8 +163,9 @@ class _EqPresetSheet extends StatelessWidget {
                                       borderRadius: BorderRadius.circular(6),
                                     ),
                                     child: AnimatedContainer(
-                                      duration:
-                                          const Duration(milliseconds: 220),
+                                      duration: const Duration(
+                                        milliseconds: 220,
+                                      ),
                                       width: 12,
                                       height: 54 * normalized,
                                       decoration: BoxDecoration(
@@ -192,8 +201,9 @@ class _EqPresetSheet extends StatelessWidget {
                             return ChoiceChip(
                               label: Text(preset.label),
                               selected: selected,
-                              selectedColor: SpotifyColors.accent
-                                  .withValues(alpha: 0.22),
+                              selectedColor: SpotifyColors.accent.withValues(
+                                alpha: 0.22,
+                              ),
                               backgroundColor: SpotifyColors.elevated,
                               side: BorderSide(
                                 color: selected

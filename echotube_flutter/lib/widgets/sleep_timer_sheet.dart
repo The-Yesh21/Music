@@ -13,7 +13,7 @@ Future<void> showSleepTimerSheet(
     isScrollControlled: true,
     backgroundColor: SpotifyColors.surface,
     shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
     ),
     builder: (_) => _SleepTimerSheet(sleepTimer: controller.sleepTimer),
   );
@@ -63,7 +63,7 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
     final service = widget.sleepTimer;
 
     return SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
         child: ListenableBuilder(
           listenable: service,
@@ -80,8 +80,7 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
                     width: 40,
                     height: 4,
                     decoration: BoxDecoration(
-                      color:
-                          SpotifyColors.textSecondary.withValues(alpha: 0.4),
+                      color: SpotifyColors.textSecondary.withValues(alpha: 0.4),
                       borderRadius: BorderRadius.circular(2),
                     ),
                   ),
@@ -90,7 +89,7 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
                 Row(
                   children: [
                     Icon(
-                      Icons.snooze_rounded,
+                      Icons.bedtime_outlined,
                       color: snap.isActive
                           ? SpotifyColors.accent
                           : SpotifyColors.textSecondary,
@@ -102,7 +101,7 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
                         'Smart Sleep Timer',
                         style: TextStyle(
                           color: SpotifyColors.textPrimary,
-                          fontSize: 18,
+                          fontSize: 21,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -114,16 +113,15 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
                           vertical: 4,
                         ),
                         decoration: BoxDecoration(
-                          color: SpotifyColors.accent
-                              .withValues(alpha: 0.16),
+                          color: SpotifyColors.accent.withValues(alpha: 0.16),
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: Text(
                           snap.isFadingOut
                               ? 'Fading Out'
                               : snap.shortBadge.isNotEmpty
-                                  ? snap.shortBadge
-                                  : snap.mode.label,
+                              ? snap.shortBadge
+                              : snap.mode.label,
                           style: TextStyle(
                             color: SpotifyColors.accent,
                             fontSize: 11.5,
@@ -174,7 +172,7 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w700,
                                 color: selected
-                                    ? const Color(0xFF0E0D0C)
+                                    ? SpotifyColors.onAccent
                                     : SpotifyColors.textSecondary,
                               ),
                             ),
@@ -201,7 +199,8 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
                     return Expanded(
                       child: Padding(
                         padding: EdgeInsets.only(
-                          right: mins == SleepTimerService.selectableMinutes.last
+                          right:
+                              mins == SleepTimerService.selectableMinutes.last
                               ? 0
                               : 8,
                         ),
@@ -212,14 +211,14 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
                             padding: const EdgeInsets.symmetric(vertical: 11),
                             decoration: BoxDecoration(
                               color: selected
-                                  ? SpotifyColors.accent
-                                      .withValues(alpha: 0.16)
+                                  ? SpotifyColors.accent.withValues(alpha: 0.16)
                                   : SpotifyColors.elevated,
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(
                                 color: selected
-                                    ? SpotifyColors.accent
-                                        .withValues(alpha: 0.75)
+                                    ? SpotifyColors.accent.withValues(
+                                        alpha: 0.75,
+                                      )
                                     : SpotifyColors.divider,
                               ),
                             ),
@@ -248,12 +247,10 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
                       vertical: 11,
                     ),
                     decoration: BoxDecoration(
-                      color:
-                          SpotifyColors.accent.withValues(alpha: 0.12),
+                      color: SpotifyColors.accent.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(
-                        color:
-                            SpotifyColors.accent.withValues(alpha: 0.4),
+                        color: SpotifyColors.accent.withValues(alpha: 0.4),
                       ),
                     ),
                     child: Row(
@@ -271,8 +268,8 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
                             snap.isFadingOut
                                 ? 'Gently fading volume down…'
                                 : snap.mode == SleepTimerMode.manual
-                                    ? 'Pauses in ${_formatDuration(snap.remaining!)}'
-                                    : 'Screen off — pauses in ${_formatDuration(snap.remaining!)}',
+                                ? 'Pauses in ${_formatDuration(snap.remaining!)}'
+                                : 'Screen off — pauses in ${_formatDuration(snap.remaining!)}',
                             style: TextStyle(
                               color: SpotifyColors.textPrimary,
                               fontSize: 12.5,
@@ -285,8 +282,9 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
                             onPressed: () =>
                                 service.extendManualTimer(extraMinutes: 5),
                             style: TextButton.styleFrom(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 8),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
                               minimumSize: Size.zero,
                               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             ),
@@ -338,9 +336,7 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
                                 ? Icons.verified_user_rounded
                                 : Icons.insights_rounded,
                             size: 18,
-                            color: snap.hasUsageAccess
-                                ? SpotifyColors.accent
-                                : SpotifyColors.accent,
+                            color: SpotifyColors.accent,
                           ),
                           const SizedBox(width: 8),
                           Expanded(
@@ -371,8 +367,8 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
                       Text(
                         snap.hasUsageAccess
                             ? (snap.sleepWindow.isInferred
-                                ? 'Window: $windowLabel (learned from ${snap.sleepWindow.sampleNights} night${snap.sleepWindow.sampleNights == 1 ? '' : 's'}). Playback fades out over 20s if your phone stays dark & locked.'
-                                : 'Usage Access granted. Using default $windowLabel until more sleep nights are recorded.')
+                                  ? 'Window: $windowLabel (learned from ${snap.sleepWindow.sampleNights} night${snap.sleepWindow.sampleNights == 1 ? '' : 's'}). Playback fades out over 20s if your phone stays dark & locked.'
+                                  : 'Usage Access granted. Using default $windowLabel until more sleep nights are recorded.')
                             : 'Android Digital Wellbeing has no public API, so grant Usage Access to let EchoTube learn your sleep window. Until then, Smart Auto uses $windowLabel.',
                         style: TextStyle(
                           color: SpotifyColors.textSecondary,
@@ -401,14 +397,14 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
                             ),
                             style: OutlinedButton.styleFrom(
                               side: BorderSide(
-                                color: SpotifyColors.accent
-                                    .withValues(alpha: 0.65),
+                                color: SpotifyColors.accent.withValues(
+                                  alpha: 0.65,
+                                ),
                               ),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(10),
                               ),
-                              padding:
-                                  const EdgeInsets.symmetric(vertical: 10),
+                              padding: const EdgeInsets.symmetric(vertical: 10),
                             ),
                           ),
                         ),
@@ -437,11 +433,11 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
 
   String _subtitleFor(SleepTimerSnapshot snap, String windowLabel) {
     return switch (snap.mode) {
-      SleepTimerMode.off =>
-        'Music keeps playing until you stop it manually.',
-      SleepTimerMode.smartAuto => snap.inSleepWindow
-          ? 'In sleep window ($windowLabel). Keeps playing while active, fades out after ${snap.timeoutMinutes}m with the screen off.'
-          : 'Waiting for sleep window ($windowLabel). Waking the phone always resets the timer.',
+      SleepTimerMode.off => 'Music keeps playing until you stop it manually.',
+      SleepTimerMode.smartAuto =>
+        snap.inSleepWindow
+            ? 'In sleep window ($windowLabel). Keeps playing while active, fades out after ${snap.timeoutMinutes}m with the screen off.'
+            : 'Waiting for sleep window ($windowLabel). Waking the phone always resets the timer.',
       SleepTimerMode.manual =>
         'Fades out gently over 20s and pauses after ${snap.timeoutMinutes} minutes.',
     };

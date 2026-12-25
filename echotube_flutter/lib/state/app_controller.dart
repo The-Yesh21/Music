@@ -749,6 +749,7 @@ class AppController extends ChangeNotifier {
     List<YouTubePlaylistTrack> tracks,
     String category, {
     void Function(int done, int total)? onProgress,
+    bool Function()? isCancelled,
   }) async {
     if (tracks.isEmpty) return 0;
 
@@ -758,6 +759,7 @@ class AppController extends ChangeNotifier {
     var done = 0;
 
     for (final yt in tracks) {
+      if (isCancelled?.call() ?? false) return 0;
       if (YouTubePlaylistService.isDuplicateTrack(yt, allExisting)) {
         done += 1;
         onProgress?.call(done, tracks.length);
@@ -799,6 +801,7 @@ class AppController extends ChangeNotifier {
       onProgress?.call(done, tracks.length);
     }
 
+    if (isCancelled?.call() ?? false) return 0;
     if (toInsert.isNotEmpty) {
       await db.upsertSongs(toInsert);
       await _reloadFromDb();

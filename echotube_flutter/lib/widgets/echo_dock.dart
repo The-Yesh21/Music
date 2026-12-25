@@ -1,7 +1,4 @@
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
-import 'package:flutter/physics.dart';
 
 import '../theme/spotify_theme.dart';
 
@@ -23,104 +20,75 @@ class EchoDockItem {
   final VoidCallback? onTap;
 }
 
-/// Floating frosted-glass Dock footer navbar inspired by React Bits `<Dock />`.
-/// Supports spring hop on tap, active indicator dots, badges, and magnification.
-class EchoDock extends StatefulWidget {
-  const EchoDock({
-    super.key,
-    required this.items,
-    this.trailingItem,
-  });
+class EchoDock extends StatelessWidget {
+  const EchoDock({super.key, required this.items, this.trailingItem});
 
   final List<EchoDockItem> items;
   final EchoDockItem? trailingItem;
 
   @override
-  State<EchoDock> createState() => _EchoDockState();
-}
-
-class _EchoDockState extends State<EchoDock> {
-  int? _pressedIndex;
-
-  @override
   Widget build(BuildContext context) {
-    final isDark = SpotifyColors.isDark;
-    final panelColor = isDark
-        ? const Color(0xCC171513)
-        : const Color(0xDCF1E7D5);
-    final edgeColor = isDark
-        ? Colors.white.withValues(alpha: 0.10)
-        : Colors.black.withValues(alpha: 0.08);
-    final highlightColor = isDark
-        ? Colors.white.withValues(alpha: 0.08)
-        : Colors.white.withValues(alpha: 0.75);
+    final destinations = [...items, ?trailingItem];
+    final motion = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 220);
+    final active = destinations.indexWhere((item) => item.isActive);
+    if (destinations.isEmpty) return const SizedBox.shrink();
 
     return SafeArea(
       top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-        child: Center(
-          child: RepaintBoundary(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(24),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-                child: Container(
-                height: 66,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                decoration: BoxDecoration(
-                  color: panelColor,
-                  borderRadius: BorderRadius.circular(24),
-                  border: Border.all(color: edgeColor, width: 1),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: isDark ? 0.55 : 0.18),
-                      blurRadius: 24,
-                      offset: const Offset(0, 10),
-                    ),
-                    BoxShadow(
-                      color: highlightColor,
-                      blurRadius: 0,
-                      offset: const Offset(0, -0.5),
-                    ),
-                  ],
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (var i = 0; i < widget.items.length; i++) ...[
-                      if (i > 0) const SizedBox(width: 10),
-                      _DockTile(
-                        item: widget.items[i],
-                        isPressed: _pressedIndex == i,
-                        onPressChanged: (pressed) {
-                          setState(() => _pressedIndex = pressed ? i : null);
-                        },
-                      ),
-                    ],
-                    if (widget.trailingItem != null) ...[
-                      const SizedBox(width: 10),
-                      Container(
-                        width: 1,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: SpotifyColors.divider,
-                          borderRadius: BorderRadius.circular(1),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      _DockTile(
-                        item: widget.trailingItem!,
-                        isPressed: _pressedIndex == 99,
-                        onPressChanged: (pressed) {
-                          setState(() => _pressedIndex = pressed ? 99 : null);
-                        },
-                      ),
-                    ],
-                  ],
-                ),
-              ),
+      minimum: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+      child: Center(
+        heightFactor: 1,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 556),
+          child: Material(
+            color: SpotifyColors.navBarBackground,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(21),
+              side: BorderSide(color: SpotifyColors.divider),
             ),
+            clipBehavior: Clip.antiAlias,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+              child: LayoutBuilder(
+                builder: (context, bounds) {
+                  final cell = bounds.maxWidth / destinations.length;
+                  final indicator = (cell - 14).clamp(26.0, 66.0);
+                  return Stack(
+                    alignment: Alignment.topLeft,
+                    children: [
+                      if (active >= 0)
+                        AnimatedPositionedDirectional(
+                          duration: motion,
+                          curve: Curves.easeOutCubic,
+                          start: cell * active + (cell - indicator) / 2,
+                          top: 2,
+                          child: Container(
+                            width: indicator,
+                            height: 30,
+                            decoration: BoxDecoration(
+                              color: SpotifyColors.accentSurface,
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                          ),
+                        ),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (final item in destinations)
+                            Expanded(
+                              child: _DockDestination(
+                                item: item,
+                                motion: motion,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  );
+                },
+              ),
             ),
           ),
         ),
@@ -129,168 +97,76 @@ class _EchoDockState extends State<EchoDock> {
   }
 }
 
-class _DockTile extends StatefulWidget {
-  const _DockTile({
-    required this.item,
-    required this.isPressed,
-    required this.onPressChanged,
-  });
-
+class _DockDestination extends StatefulWidget {
+  const _DockDestination({required this.item, required this.motion});
   final EchoDockItem item;
-  final bool isPressed;
-  final ValueChanged<bool> onPressChanged;
+  final Duration motion;
 
   @override
-  State<_DockTile> createState() => _DockTileState();
+  State<_DockDestination> createState() => _DockDestinationState();
 }
 
-class _DockTileState extends State<_DockTile>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _hopCtrl;
-  double _hopOffset = 0.0;
-
-  @override
-  void initState() {
-    super.initState();
-    _hopCtrl = AnimationController.unbounded(vsync: this)
-      ..addListener(() {
-        setState(() {
-          _hopOffset = _hopCtrl.value;
-        });
-      });
-  }
-
-  @override
-  void dispose() {
-    _hopCtrl.dispose();
-    super.dispose();
-  }
-
-  void _triggerHop() {
-    final sim = SpringSimulation(
-      const SpringDescription(mass: 0.25, stiffness: 280.0, damping: 10.0),
-      -10.0,
-      0.0,
-      -40.0,
-    );
-    _hopCtrl.animateWith(sim);
-  }
+class _DockDestinationState extends State<_DockDestination> {
+  bool pressed = false;
 
   @override
   Widget build(BuildContext context) {
-    final isDark = SpotifyColors.isDark;
-    final active = widget.item.isActive;
-    final scale = widget.isPressed
-        ? 1.24
-        : active
-            ? 1.08
-            : 1.0;
-
-    final tileGradient = LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: active
-          ? [
-              SpotifyColors.orangeAccent.withValues(alpha: 0.28),
-              SpotifyColors.orangeAccent.withValues(alpha: 0.12),
-            ]
-          : isDark
-              ? const [Color(0xFF2B2723), Color(0xFF1C1916)]
-              : const [Color(0xFFFFFFFF), Color(0xFFEDE2CE)],
-    );
-
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: (_) => widget.onPressChanged(true),
-      onTapCancel: () => widget.onPressChanged(false),
-      onTapUp: (_) => widget.onPressChanged(false),
-      onTap: () {
-        _triggerHop();
-        widget.item.onTap?.call();
-      },
+    final item = widget.item;
+    final color = item.isActive
+        ? SpotifyColors.orangeAccent
+        : SpotifyColors.textSecondary;
+    return Semantics(
+      button: true,
+      selected: item.isActive,
       child: Tooltip(
-        message: widget.item.label,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Transform.translate(
-              offset: Offset(0, _hopOffset),
-              child: AnimatedScale(
-                scale: scale,
-                duration: const Duration(milliseconds: 140),
-                curve: Curves.easeOutCubic,
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        gradient: tileGradient,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: active
-                              ? SpotifyColors.orangeAccent.withValues(alpha: 0.7)
-                              : SpotifyColors.divider,
-                          width: active ? 1.3 : 0.8,
+        message: item.label == 'Shuffle' ? 'Shuffle Mix' : item.label,
+        excludeFromSemantics: true,
+        child: InkWell(
+          onTap: item.onTap,
+          onHighlightChanged: (value) => setState(() => pressed = value),
+          borderRadius: BorderRadius.circular(16),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: AnimatedScale(
+              scale: pressed ? .96 : 1,
+              duration: widget.motion == Duration.zero
+                  ? Duration.zero
+                  : const Duration(milliseconds: 120),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    height: 33,
+                    child: Center(
+                      child: Badge(
+                        isLabelVisible: item.badge != null,
+                        label: Text(item.badge ?? ''),
+                        backgroundColor: SpotifyColors.accentFill,
+                        textColor: SpotifyColors.onFill,
+                        child: Icon(
+                          item.isActive ? item.activeIcon : item.icon,
+                          color: color,
+                          size: 21,
                         ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black
-                                .withValues(alpha: isDark ? 0.45 : 0.14),
-                            blurRadius: 8,
-                            offset: const Offset(0, 3),
-                          ),
-                        ],
-                      ),
-                      child: Icon(
-                        active ? widget.item.activeIcon : widget.item.icon,
-                        color: active
-                            ? SpotifyColors.orangeAccent
-                            : SpotifyColors.textPrimary,
-                        size: 22,
                       ),
                     ),
-                    if (widget.item.badge != null &&
-                        widget.item.badge!.isNotEmpty)
-                      Positioned(
-                        top: -4,
-                        right: -4,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 5,
-                            vertical: 1.5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: SpotifyColors.orangeAccent,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            widget.item.badge!,
-                            style: TextStyle(
-                              color: SpotifyColors.onAccent,
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
+                  ),
+                  Text(
+                    item.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      height: 1.15,
+                      color: color,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                ],
               ),
             ),
-            const SizedBox(height: 3),
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              width: active ? 5 : 0,
-              height: active ? 4 : 0,
-              decoration: BoxDecoration(
-                color: SpotifyColors.orangeAccent,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );

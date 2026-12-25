@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/song.dart';
 import '../services/youtube_playlist_service.dart';
@@ -12,17 +13,17 @@ Future<void> showYouTubeImportSheet(
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
-    backgroundColor: SpotifyColors.surface,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-    ),
-    builder: (ctx) => _YouTubeImportSheet(controller: controller),
+    useSafeArea: true,
+    showDragHandle: true,
+    sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
+        ? AnimationStyle.noAnimation
+        : null,
+    builder: (_) => _YouTubeImportSheet(controller: controller),
   );
 }
 
 class _YouTubeImportSheet extends StatefulWidget {
   const _YouTubeImportSheet({required this.controller});
-
   final AppController controller;
 
   @override
@@ -30,333 +31,340 @@ class _YouTubeImportSheet extends StatefulWidget {
 }
 
 class _YouTubeImportSheetState extends State<_YouTubeImportSheet> {
-  final TextEditingController _urlController = TextEditingController();
-  bool _isFetching = false;
-  bool _isImporting = false;
-  int _importedCount = 0;
-  int _importTotal = 0;
+  final _input = TextEditingController();
+  bool _fetching = false;
+  bool _importing = false;
+  bool _cancelled = false;
+  int _processed = 0;
+  int _total = 0;
+  int? _added;
   String? _error;
-  String _selectedCategory = 'Happy';
-
+  String _category = 'Happy';
   List<YouTubePlaylistTrack> _tracks = const [];
-  Set<String> _duplicateKeys = const {};
-  Set<String> _selectedKeys = {};
+  Set<String> _duplicates = const {};
+  Set<String> _selected = {};
+
+  bool get _busy => _fetching || _importing;
 
   @override
   void dispose() {
-    _urlController.dispose();
+    _cancelled = true;
+    _input.dispose();
     super.dispose();
   }
 
-  Future<void> _fetchPlaylist() async {
-    final url = _urlController.text.trim();
-    if (url.isEmpty) {
-      setState(() => _error = 'Paste a YouTube playlist link first.');
+  Future<void> _paste() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted || _busy) return;
+    final text = data?.text?.trim();
+    if (text == null || text.isEmpty) {
+      setState(() => _error = 'The clipboard is empty.');
       return;
     }
+    _input.text = text;
+    setState(() => _error = null);
+  }
 
+  Future<void> _fetch() async {
+    if (_busy) return;
+    final input = _input.text.trim();
+    if (YouTubePlaylistService.parsePlaylistInput(input) == null) {
+      setState(() => _error = 'Enter a valid YouTube playlist or Mix link.');
+      return;
+    }
+    FocusScope.of(context).unfocus();
     setState(() {
-      _isFetching = true;
+      _fetching = true;
       _error = null;
+      _added = null;
       _tracks = const [];
-      _duplicateKeys = const {};
-      _selectedKeys = {};
     });
-
     try {
-      final fetched =
-          await YouTubePlaylistService.instance.fetchPlaylistTracks(url);
-      final allExisting =
-          await widget.controller.db.getAllSongs(includeRemoved: true);
-
-      final dupes = <String>{};
-      final selected = <String>{};
-      for (final track in fetched) {
-        if (YouTubePlaylistService.isDuplicateTrack(track, allExisting)) {
-          dupes.add(track.songKey);
+      final tracks = await YouTubePlaylistService.instance.fetchPlaylistTracks(
+        input,
+      );
+      if (!mounted) return;
+      final existing = await widget.controller.db.getAllSongs(
+        includeRemoved: true,
+      );
+      if (!mounted) return;
+      final duplicates = <String>{};
+      final selection = <String>{};
+      final seen = <Song>[...existing];
+      for (final track in tracks) {
+        if (YouTubePlaylistService.isDuplicateTrack(track, seen)) {
+          duplicates.add(track.videoId);
         } else {
-          selected.add(track.songKey);
+          selection.add(track.videoId);
+          seen.add(
+            Song.fromCatalogJson({
+              'Title': track.title,
+              'Artist': track.artist,
+            }),
+          );
         }
       }
-
-      if (!mounted) return;
       setState(() {
-        _tracks = fetched;
-        _duplicateKeys = dupes;
-        _selectedKeys = selected;
-        _isFetching = false;
+        _tracks = tracks;
+        _duplicates = duplicates;
+        _selected = selection;
+        _fetching = false;
+        if (tracks.isEmpty) _error = 'This playlist has no available tracks.';
       });
-    } catch (e) {
+    } catch (error) {
       if (!mounted) return;
       setState(() {
-        _error = e.toString().replaceFirst('Bad state: ', '');
-        _isFetching = false;
+        _error = 'Couldn’t load this playlist. Check the link or your connection, then try again.';
+        _fetching = false;
       });
     }
   }
 
-  Future<void> _importSelected() async {
-    final toImport =
-        _tracks.where((t) => _selectedKeys.contains(t.songKey)).toList();
-    if (toImport.isEmpty || _isImporting) return;
-
+  Future<void> _import() async {
+    if (_busy || _selected.isEmpty) return;
+    final selected = _tracks
+        .where((track) => _selected.contains(track.videoId))
+        .toList();
     setState(() {
-      _isImporting = true;
-      _importedCount = 0;
-      _importTotal = toImport.length;
+      _importing = true;
+      _cancelled = false;
+      _processed = 0;
+      _total = selected.length;
+      _error = null;
     });
-
-    final added = await widget.controller.importYouTubeTracks(
-      toImport,
-      _selectedCategory,
-      onProgress: (done, total) {
-        if (!mounted) return;
-        setState(() {
-          _importedCount = done;
-          _importTotal = total;
-        });
-      },
-    );
-
-    if (!mounted) return;
-    Navigator.of(context).pop();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          added > 0
-              ? 'Added $added new song${added == 1 ? '' : 's'} to $_selectedCategory (top of list)'
-              : 'All selected songs were already in your library.',
-        ),
-      ),
-    );
+    try {
+      final saved = await widget.controller.importYouTubeTracks(
+        selected,
+        _category,
+        isCancelled: () => _cancelled,
+        onProgress: (done, total) {
+          if (mounted && !_cancelled) setState(() => _processed = done);
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        _importing = false;
+        if (!_cancelled) _added = saved;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _importing = false;
+        _error = 'Couldn’t save the selected songs. Try importing again.';
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    final newCount = _tracks.length - _duplicateKeys.length;
-
-    return Padding(
-      padding: EdgeInsets.fromLTRB(18, 16, 18, 18 + bottomInset),
-      child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.78,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  Icons.playlist_add_rounded,
-                  color: SpotifyColors.orangeAccent,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Import YouTube Playlist',
-                    style: TextStyle(
-                      color: SpotifyColors.textPrimary,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-                IconButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: Icon(
-                    Icons.close_rounded,
-                    color: SpotifyColors.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _urlController,
-                    style: TextStyle(color: SpotifyColors.textPrimary),
-                    decoration: InputDecoration(
-                      hintText: 'Paste YouTube playlist or Mix link...',
-                      hintStyle: TextStyle(color: SpotifyColors.textSecondary),
-                      filled: true,
-                      fillColor: SpotifyColors.elevated,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 12,
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide.none,
-                      ),
-                    ),
-                    onSubmitted: (_) => _fetchPlaylist(),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: SpotifyColors.orangeAccent,
-                    foregroundColor: SpotifyColors.onAccent,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 14,
-                    ),
-                  ),
-                  onPressed: _isFetching || _isImporting ? null : _fetchPlaylist,
-                  child: _isFetching
-                      ? SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: SpotifyColors.onAccent,
+    final theme = Theme.of(context).textTheme;
+    final added = _added;
+    return AnimatedPadding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 180),
+      child: LayoutBuilder(
+        builder: (context, bounds) {
+          final height = (MediaQuery.sizeOf(context).height * .78).clamp(
+            0.0,
+            bounds.maxHeight,
+          );
+          return SizedBox(
+            height: height,
+            child: SafeArea(
+              top: false,
+              child: CustomScrollView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                slivers: [
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                    sliver: SliverToBoxAdapter(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Import a playlist',
+                                  style: theme.titleLarge,
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Close import',
+                                icon: const Icon(Icons.close_rounded),
+                                onPressed: _importing && _processed >= _total
+                                    ? null
+                                    : () => Navigator.pop(context),
+                              ),
+                            ],
                           ),
-                        )
-                      : const Text(
-                          'Fetch',
-                          style: TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                ),
-              ],
-            ),
-            if (_error != null) ...[
-              const SizedBox(height: 10),
-              Text(
-                _error!,
-                style: const TextStyle(color: Colors.redAccent, fontSize: 13),
-              ),
-            ],
-            if (_tracks.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${_tracks.length} found • ${_duplicateKeys.length} already in library • $newCount new',
-                      style: TextStyle(
-                        color: SpotifyColors.textSecondary,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
+                          if (added == null) ...[
+                            const SizedBox(height: 10),
+                            TextField(
+                              controller: _input,
+                              enabled: !_busy,
+                              keyboardType: TextInputType.url,
+                              textInputAction: TextInputAction.search,
+                              onSubmitted: (_) => _fetch(),
+                              decoration: InputDecoration(
+                                labelText: 'YouTube link',
+                                border: const OutlineInputBorder(),
+                                suffixIcon: IconButton(
+                                  tooltip: 'Paste clipboard',
+                                  onPressed: _busy ? null : _paste,
+                                  icon: const Icon(Icons.content_paste_rounded),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            SizedBox(
+                              width: double.infinity,
+                              child: FilledButton.icon(
+                                onPressed: _busy ? null : _fetch,
+                                icon: const Icon(Icons.playlist_play_rounded),
+                                label: Text(
+                                  _fetching
+                                      ? 'Loading playlist…'
+                                      : 'Preview playlist',
+                                ),
+                              ),
+                            ),
+                          ],
+                          if (_fetching)
+                            const Padding(
+                              padding: EdgeInsets.only(top: 8),
+                              child: LinearProgressIndicator(
+                                semanticsLabel: 'Loading playlist',
+                              ),
+                            ),
+                          if (_error case final error?)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Semantics(
+                                liveRegion: true,
+                                child: Text(
+                                  error,
+                                  style: theme.bodyMedium?.copyWith(
+                                    color: Theme.of(context).colorScheme.error,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          if (added != null) ...[
+                            const SizedBox(height: 8),
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: Icon(
+                                Icons.check_circle_outline_rounded,
+                                color: SpotifyColors.orangeAccent,
+                              ),
+                              title: Text(
+                                added > 0
+                                    ? '$added ${added == 1 ? 'track' : 'tracks'} added to $_category'
+                                    : 'These tracks are already in your library',
+                              ),
+                            ),
+                            FilledButton(
+                              onPressed: () => Navigator.pop(context),
+                              child: const Text('Done'),
+                            ),
+                          ] else if (_tracks.isNotEmpty) ...[
+                            const SizedBox(height: 14),
+                            Text(
+                              '${_tracks.length} tracks · ${_duplicates.length} duplicates',
+                              style: theme.titleMedium,
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              children: [
+                                for (final category in kCategories)
+                                  ChoiceChip(
+                                    label: Text(category),
+                                    selected: _category == category,
+                                    onSelected: _busy
+                                        ? null
+                                        : (_) => setState(
+                                            () => _category = category,
+                                          ),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            if (_importing) ...[
+                              LinearProgressIndicator(
+                                value: _total == 0 ? null : _processed / _total,
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                _cancelled
+                                    ? 'Cancelling import…'
+                                    : 'Preparing $_processed of $_total tracks',
+                              ),
+                              TextButton(
+                                onPressed: _cancelled || _processed >= _total
+                                    ? null
+                                    : () => setState(() => _cancelled = true),
+                                child: const Text('Cancel import'),
+                              ),
+                            ] else
+                              SizedBox(
+                                width: double.infinity,
+                                child: FilledButton.tonalIcon(
+                                  onPressed: _selected.isEmpty ? null : _import,
+                                  icon: const Icon(Icons.playlist_add_rounded),
+                                  label: Text(
+                                    'Add ${_selected.length} to $_category',
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ],
                       ),
                     ),
                   ),
+                  if (added == null)
+                    SliverList.builder(
+                      itemCount: _tracks.length,
+                      itemBuilder: (_, index) {
+                        final track = _tracks[index];
+                        final duplicate = _duplicates.contains(track.videoId);
+                        return CheckboxListTile(
+                          value: _selected.contains(track.videoId),
+                          controlAffinity: ListTileControlAffinity.leading,
+                          title: Text(
+                            track.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            duplicate
+                                ? '${track.artist} · Duplicate'
+                                : track.artist,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          onChanged: duplicate || _busy
+                              ? null
+                              : (selected) => setState(() {
+                                  if (selected == true) {
+                                    _selected.add(track.videoId);
+                                  } else {
+                                    _selected.remove(track.videoId);
+                                  }
+                                }),
+                        );
+                      },
+                    ),
                 ],
               ),
-              const SizedBox(height: 10),
-              Row(
-                children: kCategories.map((cat) {
-                  final selected = _selectedCategory == cat;
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      label: Text(cat),
-                      selected: selected,
-                      showCheckmark: false,
-                      onSelected: (_) =>
-                          setState(() => _selectedCategory = cat),
-                    ),
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 8),
-              Expanded(
-                child: ListView.builder(
-                  itemCount: _tracks.length,
-                  itemBuilder: (_, index) {
-                    final track = _tracks[index];
-                    final isDupe = _duplicateKeys.contains(track.songKey);
-                    final isChecked = _selectedKeys.contains(track.songKey);
-
-                    return CheckboxListTile(
-                      value: isChecked,
-                      activeColor: SpotifyColors.orangeAccent,
-                      controlAffinity: ListTileControlAffinity.leading,
-                      onChanged: isDupe || _isImporting
-                          ? null
-                          : (val) {
-                              setState(() {
-                                if (val == true) {
-                                  _selectedKeys.add(track.songKey);
-                                } else {
-                                  _selectedKeys.remove(track.songKey);
-                                }
-                              });
-                            },
-                      title: Text(
-                        track.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: isDupe
-                              ? SpotifyColors.textSecondary
-                              : SpotifyColors.textPrimary,
-                          fontWeight: FontWeight.w600,
-                          fontSize: 14,
-                        ),
-                      ),
-                      subtitle: Text(
-                        isDupe
-                            ? '${track.artist} • Already in library'
-                            : track.artist,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: isDupe
-                              ? SpotifyColors.orangeAccent
-                              : SpotifyColors.textSecondary,
-                          fontSize: 12,
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: SpotifyColors.orangeAccent,
-                    foregroundColor: SpotifyColors.onAccent,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                  ),
-                  onPressed: _selectedKeys.isEmpty || _isImporting
-                      ? null
-                      : _importSelected,
-                  icon: _isImporting
-                      ? SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: SpotifyColors.onAccent,
-                          ),
-                        )
-                      : const Icon(Icons.download_done_rounded),
-                  label: Text(
-                    _isImporting
-                        ? 'Importing $_importedCount / $_importTotal...'
-                        : 'Add ${_selectedKeys.length} New Song${_selectedKeys.length == 1 ? '' : 's'} to $_selectedCategory',
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ),
-            ] else if (!_isFetching) ...[
-              const SizedBox(height: 28),
-              Center(
-                child: Text(
-                  'Paste any public YouTube playlist link.\nExisting songs across all moods will be automatically skipped.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: SpotifyColors.textSecondary,
-                    fontSize: 13.5,
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
+            ),
+          );
+        },
       ),
     );
   }

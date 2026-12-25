@@ -1,50 +1,36 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-/// Cream, Ink Black & Orange editorial palette supporting both Dark and Light themes.
+/// Shared color tokens for the app, including native player controls.
 class SpotifyColors {
   SpotifyColors._();
 
   static bool _isDark = true;
   static bool get isDark => _isDark;
+  static void setDarkMode(bool dark) => _isDark = dark;
 
-  static void setDarkMode(bool dark) {
-    _isDark = dark;
-  }
-
-  // Core Brand Palette: Cream, Ink Black & Orange
-  static const Color inkBlack = Color(0xFF101010);
-  static const Color inkSurface = Color(0xFF1C1B1A);
-  static const Color inkElevated = Color(0xFF272421);
-  static const Color cream = Color(0xFFFAF7F0);
-  static const Color creamSurface = Color(0xFFFFFFFF);
-  static const Color creamElevated = Color(0xFFF0E9DC);
-  static const Color orangeDark = Color(0xFFFF803D);
-  static const Color orangeLight = Color(0xFFAD4318);
-
-  static Color get scaffoldBackground => _isDark ? inkBlack : cream;
-  static Color get surface => _isDark ? inkSurface : creamSurface;
-  static Color get elevated => _isDark ? inkElevated : creamElevated;
-  static Color get spotifyGreen => _isDark ? orangeDark : orangeLight;
-  static Color get orangeAccent => spotifyGreen;
-  static Color get accentFill => _isDark ? orangeDark : const Color(0xFFF98245);
+  static Color get scaffoldBackground =>
+      _isDark ? const Color(0xFF0B0E17) : const Color(0xFFF4F6FA);
+  static Color get surface => _isDark ? const Color(0xFF171C29) : Colors.white;
+  static Color get elevated =>
+      _isDark ? const Color(0xFF242B3B) : const Color(0xFFE6EAF3);
+  static Color get accent => _isDark ? mint : const Color(0xFF006B57);
+  static Color get accentFill => mint;
   static Color get accentSurface =>
-      _isDark ? const Color(0xFF38251C) : const Color(0xFFFCE6D7);
+      _isDark ? const Color(0xFF15362F) : const Color(0xFFCCF6E9);
   static Color get textPrimary =>
-      _isDark ? const Color(0xFFF8F5EF) : const Color(0xFF191815);
+      _isDark ? const Color(0xFFF5F7FF) : const Color(0xFF101629);
   static Color get textSecondary =>
-      _isDark ? const Color(0xFFB6ADA4) : const Color(0xFF68645D);
+      _isDark ? const Color(0xFFABB4C9) : const Color(0xFF535E76);
   static Color get divider =>
-      _isDark ? const Color(0xFF34302C) : const Color(0xFFE8E1D5);
-  static Color get navBarBackground =>
-      _isDark ? const Color(0xFF171615) : const Color(0xFFF4EFE5);
-  static Color get onAccent => _isDark ? inkBlack : cream;
-  static const Color onFill = Color(0xFF191815);
-
-  // Mood Accents harmonized with Cream / Ink Black / Orange
-  static const Color happy = Color(0xFFF59E0B);
-  static const Color lonely = Color(0xFF6366F1);
-  static const Color enjoyment = Color(0xFFFF6B2C);
+      _isDark ? const Color(0xFF2C3447) : const Color(0xFFDCE2EE);
+  static Color get navBarBackground => scaffoldBackground;
+  static Color get onAccent => _isDark ? onFill : Colors.white;
+  static const Color onFill = Color(0xFF032C27);
+  static const Color mint = Color(0xFF70F2CD);
+  static const Color happy = Color(0xFFFFCD74);
+  static const Color lonely = Color(0xFFB7A6FF);
+  static const Color enjoyment = Color(0xFFFF8E9A);
 }
 
 Color moodColor(String category) {
@@ -56,7 +42,7 @@ Color moodColor(String category) {
     case 'enjoyment':
       return SpotifyColors.enjoyment;
     default:
-      return SpotifyColors.orangeAccent;
+      return SpotifyColors.accent;
   }
 }
 
@@ -80,25 +66,23 @@ ThemeData buildSpotifyTheme({bool isDark = true}) {
   final labelFamily =
       (isDark ? typography.white : typography.black).labelLarge?.fontFamily;
 
-  final colorScheme = isDark
-      ? ColorScheme.dark(
-          primary: SpotifyColors.orangeAccent,
-          onPrimary: SpotifyColors.onAccent,
-          secondary: SpotifyColors.orangeAccent,
-          onSecondary: SpotifyColors.onAccent,
-          surface: SpotifyColors.surface,
-          onSurface: SpotifyColors.textPrimary,
-          surfaceContainerHighest: SpotifyColors.elevated,
-        )
-      : ColorScheme.light(
-          primary: SpotifyColors.orangeAccent,
-          onPrimary: SpotifyColors.onAccent,
-          secondary: SpotifyColors.orangeAccent,
-          onSecondary: SpotifyColors.onAccent,
-          surface: SpotifyColors.surface,
-          onSurface: SpotifyColors.textPrimary,
-          surfaceContainerHighest: SpotifyColors.elevated,
-        );
+  final colorScheme = ColorScheme.fromSeed(
+    seedColor: SpotifyColors.mint,
+    brightness: isDark ? Brightness.dark : Brightness.light,
+    primary: SpotifyColors.accent,
+    onPrimary: SpotifyColors.onAccent,
+    secondary: SpotifyColors.accent,
+    onSecondary: SpotifyColors.onAccent,
+    surface: SpotifyColors.surface,
+    onSurface: SpotifyColors.textPrimary,
+    onSurfaceVariant: SpotifyColors.textSecondary,
+    surfaceContainerHighest: SpotifyColors.elevated,
+    outlineVariant: SpotifyColors.divider,
+  );
+  final inputBorder = OutlineInputBorder(
+    borderRadius: BorderRadius.circular(18),
+    borderSide: BorderSide.none,
+  );
 
   return ThemeData(
     useMaterial3: true,
@@ -112,12 +96,14 @@ ThemeData buildSpotifyTheme({bool isDark = true}) {
     textTheme:
         const TextTheme(
           headlineSmall: TextStyle(
-            fontSize: 29,
+            fontSize: 32,
+            letterSpacing: -1.1,
             height: 1.1,
             fontWeight: FontWeight.w700,
           ),
           titleLarge: TextStyle(
-            fontSize: 22,
+            fontSize: 21,
+            letterSpacing: -.55,
             height: 1.16,
             fontWeight: FontWeight.w700,
           ),
@@ -133,6 +119,43 @@ ThemeData buildSpotifyTheme({bool isDark = true}) {
           bodyColor: SpotifyColors.textPrimary,
           displayColor: SpotifyColors.textPrimary,
         ),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: SpotifyColors.elevated.withValues(alpha: .7),
+      hintStyle: TextStyle(
+        color: SpotifyColors.textSecondary,
+        fontWeight: FontWeight.w400,
+      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+      border: inputBorder,
+      enabledBorder: inputBorder,
+      focusedBorder: inputBorder.copyWith(
+        borderSide: BorderSide(color: SpotifyColors.accent, width: 1.5),
+      ),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        textStyle: TextStyle(
+          fontFamily: labelFamily,
+          fontSize: 15,
+          fontWeight: FontWeight.w700,
+        ),
+        minimumSize: const Size(48, 48),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        side: BorderSide(color: SpotifyColors.divider),
+        foregroundColor: SpotifyColors.textPrimary,
+        minimumSize: const Size(48, 48),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      ),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: SpotifyColors.elevated,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+    ),
     appBarTheme: AppBarTheme(
       backgroundColor: Colors.transparent,
       elevation: 0,
@@ -141,7 +164,7 @@ ThemeData buildSpotifyTheme({bool isDark = true}) {
     ),
     bottomNavigationBarTheme: BottomNavigationBarThemeData(
       backgroundColor: SpotifyColors.navBarBackground,
-      selectedItemColor: SpotifyColors.orangeAccent,
+      selectedItemColor: SpotifyColors.accent,
       unselectedItemColor: SpotifyColors.textSecondary,
       type: BottomNavigationBarType.fixed,
       elevation: 0,
@@ -165,20 +188,20 @@ ThemeData buildSpotifyTheme({bool isDark = true}) {
       dragHandleColor: SpotifyColors.divider,
       surfaceTintColor: Colors.transparent,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
     ),
     sliderTheme: SliderThemeData(
-      activeTrackColor: SpotifyColors.orangeAccent,
+      activeTrackColor: SpotifyColors.accent,
       inactiveTrackColor: SpotifyColors.textSecondary.withValues(alpha: 0.3),
-      thumbColor: SpotifyColors.orangeAccent,
-      overlayColor: SpotifyColors.orangeAccent.withValues(alpha: 0.16),
+      thumbColor: SpotifyColors.accent,
+      overlayColor: SpotifyColors.accent.withValues(alpha: 0.16),
       trackHeight: 3,
       thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
     ),
     chipTheme: ChipThemeData(
-      backgroundColor: SpotifyColors.elevated,
-      selectedColor: SpotifyColors.orangeAccent,
+      backgroundColor: SpotifyColors.surface,
+      selectedColor: SpotifyColors.accent,
       labelStyle: TextStyle(
         fontFamily: labelFamily,
         color: SpotifyColors.textPrimary,

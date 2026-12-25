@@ -19,6 +19,8 @@ import '../services/google_drive_audio_service.dart';
 import '../services/audio_dsp_service.dart';
 import '../state/app_controller.dart';
 import '../theme/spotify_theme.dart';
+import '../widgets/peaceful_music_card.dart';
+import '../widgets/soundscape.dart';
 
 const _uploadsPlaylist = 'UUohcCsF4Eon2BWj3_QD__YQ';
 typedef _Upload = ({String id, String title, String thumbnail});
@@ -519,29 +521,17 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Material(
-                        color: SpotifyColors.accentSurface,
-                        borderRadius: BorderRadius.circular(16),
-                        child: ListTile(
-                          leading: Icon(
-                            Icons.album_outlined,
-                            color: SpotifyColors.accent,
-                          ),
-                          title: Text(
-                            'Essential Classics',
-                            style: Theme.of(context).textTheme.titleLarge,
-                          ),
-                          subtitle: Text(
-                            !_saved
-                                ? '${_uploads.length} uploads · Open playlist on YouTube'
-                                : 'Showing the saved catalog · ${_uploads.length} uploads',
-                          ),
-                          trailing: const Icon(Icons.open_in_new_rounded),
-                          onTap: () => _openYouTube(
-                            Uri.https('www.youtube.com', '/playlist', {
-                              'list': _uploadsPlaylist,
-                            }),
-                          ),
+                      PeacefulMusicCard(
+                        animate: !widget.reduceMotion,
+                        external: true,
+                        title: 'Essential Classics',
+                        subtitle: !_saved
+                            ? '${_uploads.length} uploads · Open on YouTube'
+                            : 'Showing the saved catalog · ${_uploads.length} uploads',
+                        onTap: () => _openYouTube(
+                          Uri.https('www.youtube.com', '/playlist', {
+                            'list': _uploadsPlaylist,
+                          }),
                         ),
                       ),
                       const SizedBox(height: 12),
@@ -549,7 +539,6 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                         decoration: const InputDecoration(
                           prefixIcon: Icon(Icons.search),
                           hintText: 'Search Essential Classics',
-                          border: OutlineInputBorder(),
                         ),
                         onChanged: (value) =>
                             setState(() => _query = value.trim().toLowerCase()),
@@ -585,7 +574,7 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                                   .presetNotifier,
                               builder: (_, preset, _) => FilterChip(
                                 label: const Text('Classical EQ'),
-                                avatar: const Icon(Icons.graphic_eq),
+                                avatar: const Icon(Icons.graphic_eq_rounded),
                                 selected:
                                     preset == EqPreset.classicalCompressed,
                                 onSelected: (enabled) => widget
@@ -761,12 +750,21 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                       child: Image.network(
                         video.thumbnail,
                         fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) =>
-                            const Icon(Icons.music_note_rounded),
+                        errorBuilder: (_, _, _) => Soundscape(
+                          accent: SpotifyColors.mint,
+                          identity: video.id,
+                        ),
                       ),
                     ),
                   ),
-                  title: Text(video.title),
+                  title: Text(
+                    video.title,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleSmall
+                        ?.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  minVerticalPadding: 12,
                   subtitle: driveMatch != null
                       ? Text(
                           'Full Audio in Drive · ${driveMatch.sizeLabel}',

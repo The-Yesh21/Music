@@ -37,24 +37,19 @@ class EchoDock extends StatelessWidget {
 
     return SafeArea(
       top: false,
-      minimum: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+      minimum: const EdgeInsets.fromLTRB(12, 6, 12, 6),
       child: Center(
         heightFactor: 1,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 556),
           child: Material(
             color: SpotifyColors.navBarBackground,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(21),
-              side: BorderSide(color: SpotifyColors.divider),
-            ),
-            clipBehavior: Clip.antiAlias,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
               child: LayoutBuilder(
                 builder: (context, bounds) {
                   final cell = bounds.maxWidth / destinations.length;
-                  final indicator = (cell - 14).clamp(26.0, 66.0);
+                  const indicator = 28.0;
                   return Stack(
                     alignment: Alignment.topLeft,
                     children: [
@@ -63,12 +58,12 @@ class EchoDock extends StatelessWidget {
                           duration: motion,
                           curve: Curves.easeOutCubic,
                           start: cell * active + (cell - indicator) / 2,
-                          top: 2,
+                          top: 0,
                           child: Container(
                             width: indicator,
-                            height: 30,
+                            height: 3,
                             decoration: BoxDecoration(
-                              color: SpotifyColors.accentSurface,
+                              color: SpotifyColors.accent,
                               borderRadius: BorderRadius.circular(16),
                             ),
                           ),
@@ -136,7 +131,7 @@ class _DockDestinationState extends State<_DockDestination> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   SizedBox(
-                    height: 33,
+                    height: 37,
                     child: Center(
                       child: Badge(
                         isLabelVisible: item.badge != null,
@@ -146,7 +141,7 @@ class _DockDestinationState extends State<_DockDestination> {
                         child: Icon(
                           item.isActive ? item.activeIcon : item.icon,
                           color: color,
-                          size: 21,
+                          size: 24,
                         ),
                       ),
                     ),

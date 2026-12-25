@@ -1,12 +1,19 @@
 import '../models/song.dart';
 
-/// Optional local audio features (`bpm`, `energy`) extracted asynchronously
-/// from cached audio files without modifying SQLite schema.
+/// Optional local audio features (`bpm`, `bpmConfidence`, `energy`,
+/// `brightness`) extracted asynchronously from cached audio files.
 class LocalAudioFeatures {
-  const LocalAudioFeatures({this.bpm, this.energy});
+  const LocalAudioFeatures({
+    this.bpm,
+    this.bpmConfidence = 1.0,
+    this.energy,
+    this.brightness,
+  });
 
   final double? bpm;
+  final double bpmConfidence;
   final double? energy;
+  final double? brightness;
 }
 
 /// Extensible hook for plugging in background Isolate audio analysis later.

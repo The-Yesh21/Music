@@ -48,6 +48,7 @@ class RecommendationConfig {
     this.mmrLookbackWindow = 3,
     this.backToBackArtistPenalty = 0.35,
     this.recentArtistPenalty = 0.15,
+    this.energyJumpPenaltyWeight = 0.18,
     this.normalLongWeight = 0.34,
     this.normalSessionWeight = 0.30,
     this.normalDayPhaseWeight = 0.14,
@@ -115,6 +116,7 @@ class RecommendationConfig {
   final int mmrLookbackWindow;
   final double backToBackArtistPenalty;
   final double recentArtistPenalty;
+  final double energyJumpPenaltyWeight;
 
   final double normalLongWeight;
   final double normalSessionWeight;
@@ -176,6 +178,7 @@ class RecommendationConfig {
     int? mmrLookbackWindow,
     double? backToBackArtistPenalty,
     double? recentArtistPenalty,
+    double? energyJumpPenaltyWeight,
     double? normalLongWeight,
     double? normalSessionWeight,
     double? normalDayPhaseWeight,
@@ -251,6 +254,8 @@ class RecommendationConfig {
       backToBackArtistPenalty:
           backToBackArtistPenalty ?? this.backToBackArtistPenalty,
       recentArtistPenalty: recentArtistPenalty ?? this.recentArtistPenalty,
+      energyJumpPenaltyWeight:
+          energyJumpPenaltyWeight ?? this.energyJumpPenaltyWeight,
       normalLongWeight: normalLongWeight ?? this.normalLongWeight,
       normalSessionWeight: normalSessionWeight ?? this.normalSessionWeight,
       normalDayPhaseWeight: normalDayPhaseWeight ?? this.normalDayPhaseWeight,
@@ -282,6 +287,7 @@ class RecommendationConfig {
         'transitionDecayPerDay': transitionDecayPerDay,
         'backToBackArtistPenalty': backToBackArtistPenalty,
         'recentArtistPenalty': recentArtistPenalty,
+        'energyJumpPenaltyWeight': energyJumpPenaltyWeight,
         'artistInferredWeightScale': artistInferredWeightScale,
         'categoryInferredWeightScale': categoryInferredWeightScale,
         'notFeelingThisPenaltyWeight': notFeelingThisPenaltyWeight,

@@ -1,15 +1,13 @@
 import 'dart:math' as math;
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
+import 'package:flutter/services.dart';
 
 import '../models/song.dart';
 import '../theme/spotify_theme.dart';
+import 'album_art.dart';
 
-/// Interactive fanned card stack inspired by React Bits `<Stack />`.
-/// Displays up to [visibleCount] stacked cards from a 15-20 song list,
-/// supporting 3D-tilted drag/flick to cycle cards and play the top track.
 class SongCardStack extends StatefulWidget {
   const SongCardStack({
     super.key,
@@ -18,6 +16,7 @@ class SongCardStack extends StatefulWidget {
     required this.isPlaying,
     required this.onPlaySong,
     required this.onTogglePlay,
+    required this.onOpenSong,
     this.visibleCount = 4,
   });
 
@@ -25,6 +24,7 @@ class SongCardStack extends StatefulWidget {
   final Song? currentSong;
   final bool isPlaying;
   final void Function(Song song, List<Song> queue) onPlaySong;
+  final void Function(Song song, List<Song> queue) onOpenSong;
   final VoidCallback onTogglePlay;
   final int visibleCount;
 
@@ -34,421 +34,465 @@ class SongCardStack extends StatefulWidget {
 
 class _SongCardStackState extends State<SongCardStack>
     with SingleTickerProviderStateMixin {
-  late List<int> _order;
-  late final AnimationController _springCtrl;
-
-  Offset _dragOffset = Offset.zero;
-  Offset _animStartOffset = Offset.zero;
-  Offset _animEndOffset = Offset.zero;
-  bool _isDragging = false;
-  bool _isFlinging = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _syncOrder(reset: true);
-    _springCtrl = AnimationController.unbounded(vsync: this)
-      ..addListener(() {
-        setState(() {
-          _dragOffset = Offset.lerp(
-                _animStartOffset,
-                _animEndOffset,
-                _springCtrl.value.clamp(0.0, 1.5),
-              ) ??
-              Offset.zero;
-        });
+  late final AnimationController _motion =
+      AnimationController.unbounded(vsync: this)..addListener(() {
+        setState(() => _drag = uiLerp(_from, _to, _motion.value));
       });
-  }
+  late List<String> _keys = [for (final song in widget.songs) song.songKey];
+  double _drag = 0;
+  double _from = 0;
+  double _to = 0;
+  bool _animating = false;
 
   @override
   void didUpdateWidget(covariant SongCardStack oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.songs.length != widget.songs.length) {
-      _syncOrder(reset: true);
-    } else if (widget.currentSong != null && !_isDragging && !_isFlinging) {
-      // Keep the currently playing song on top if it belongs to this stack.
-      final idx = widget.songs
-          .indexWhere((s) => s.songKey == widget.currentSong!.songKey);
-      if (idx >= 0 && _order.isNotEmpty && _order.first != idx) {
-        final next = List<int>.from(_order)..remove(idx)..insert(0, idx);
-        _order = next;
-      }
+    final nextKeys = widget.songs.map((song) => song.songKey).toSet();
+    _keys = [
+      ..._keys.where(nextKeys.contains),
+      ...nextKeys.difference(_keys.toSet()),
+    ];
+    final nextSong = widget.currentSong?.songKey;
+    if (nextSong != oldWidget.currentSong?.songKey &&
+        nextSong != null &&
+        _keys.remove(nextSong)) {
+      _keys.insert(0, nextSong);
     }
   }
 
-  void _syncOrder({bool reset = false}) {
-    final count = widget.songs.length;
-    if (reset || _order.length != count) {
-      _order = List<int>.generate(count, (i) => i);
-      if (widget.currentSong != null) {
-        final idx = widget.songs
-            .indexWhere((s) => s.songKey == widget.currentSong!.songKey);
-        if (idx > 0) {
-          _order.remove(idx);
-          _order.insert(0, idx);
-        }
-      }
-    }
+  @override
+  void initState() {
+    super.initState();
+    final active = widget.currentSong?.songKey;
+    if (active != null && _keys.remove(active)) _keys.insert(0, active);
   }
 
   @override
   void dispose() {
-    _springCtrl.dispose();
+    _motion.dispose();
     super.dispose();
   }
 
-  void _springTo(Offset target, {bool sendToBackAfter = false, Offset velocity = Offset.zero}) {
-    _animStartOffset = _dragOffset;
-    _animEndOffset = target;
-    _isFlinging = sendToBackAfter;
-
-    final sim = SpringSimulation(
-      const SpringDescription(mass: 1.0, stiffness: 320.0, damping: 24.0),
-      0.0,
-      1.0,
-      (velocity.distance / 800.0).clamp(0.0, 4.0),
-    );
-    _springCtrl.animateWith(sim).whenComplete(() {
-      if (!mounted) return;
-      if (sendToBackAfter && _order.length > 1) {
-        setState(() {
-          final top = _order.removeAt(0);
-          _order.add(top);
-          _dragOffset = Offset.zero;
-          _isFlinging = false;
-        });
-        final newTopSong = widget.songs[_order.first];
-        final reorderedQueue = _order.map((i) => widget.songs[i]).toList();
-        widget.onPlaySong(newTopSong, reorderedQueue);
-      } else {
-        setState(() {
-          _dragOffset = Offset.zero;
-          _isFlinging = false;
-        });
-      }
-    });
+  List<Song> get _queue {
+    final songs = {for (final song in widget.songs) song.songKey: song};
+    return [for (final key in _keys) ?songs[key]];
   }
 
-  void _cycleNext() {
-    if (_order.length < 2 || _isFlinging) return;
-    _springTo(const Offset(340, -60), sendToBackAfter: true);
+  Future<void> _settle({
+    required bool advance,
+    required double direction,
+    required double width,
+  }) async {
+    if (_animating) return;
+    final departing = _keys.firstOrNull;
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    _animating = true;
+    try {
+      if (!reduce) {
+        _from = _drag;
+        _to = advance ? direction * (width + 45) : 0;
+        if (advance) {
+          await _motion
+              .animateTo(
+                1,
+                duration: const Duration(milliseconds: 245),
+                curve: Curves.easeInCubic,
+              )
+              .orCancel;
+        } else {
+          await _motion
+              .animateWith(
+                SpringSimulation(
+                  const SpringDescription(mass: 1, stiffness: 390, damping: 27),
+                  0,
+                  1,
+                  0,
+                ),
+              )
+              .orCancel;
+        }
+      }
+      if (!mounted) return;
+      final rotate = advance && _keys.length > 1 && _keys.first == departing;
+      setState(() {
+        if (rotate) _keys.add(_keys.removeAt(0));
+        _drag = 0;
+      });
+      if (rotate) {
+        if (!reduce) HapticFeedback.selectionClick();
+        // Browse silently while paused. During playback a committed swipe skips once.
+        if (widget.isPlaying) {
+          final queue = _queue;
+          widget.onPlaySong(queue.first, queue);
+        }
+      }
+    } on TickerCanceled {
+      // The screen was removed while a card was moving.
+    } finally {
+      _animating = false;
+      if (mounted) {
+        _from = 0;
+        _to = 0;
+        _motion.value = 0;
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (widget.songs.isEmpty) return const SizedBox.shrink();
+    final queue = _queue;
+    if (queue.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 18),
+        child: ListTile(
+          tileColor: SpotifyColors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          leading: const Icon(Icons.library_music_outlined),
+          title: const Text('Your Walk-In Stack is empty'),
+          subtitle: const Text('Add a few songs to start a stack.'),
+        ),
+      );
+    }
 
-    final visible = math.min(widget.visibleCount, _order.length);
-    final dragProgress = (_dragOffset.distance / 110.0).clamp(0.0, 1.0);
-    final topSong = widget.songs[_order.first];
-    final isTopActive =
-        widget.currentSong?.songKey == topSong.songKey && widget.isPlaying;
+    final current = queue.first;
+    final isCurrent = current.songKey == widget.currentSong?.songKey;
+    final playing = isCurrent && widget.isPlaying;
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    final duration = reduce ? Duration.zero : const Duration(milliseconds: 360);
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final width = bounds.maxWidth;
+        final cardSize = math.min(width * .70, 374.0);
+        final count = math.min(widget.visibleCount, queue.length);
+        void next() => _settle(advance: count > 1, direction: -1, width: width);
+        final progress = (_drag.abs() / (cardSize * .70)).clamp(0.0, 1.0);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Walk-In Stack',
-                      style: TextStyle(
-                        color: SpotifyColors.textPrimary,
-                        fontSize: 20,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.3,
-                      ),
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Walk-In Stack',
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          '${queue.length} ${queue.length == 1 ? 'track' : 'tracks'}${queue.length > 1 ? ' · Swipe to discover' : ''}',
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(color: SpotifyColors.textSecondary),
+                        ),
+                      ],
                     ),
-                    Text(
-                      '${widget.songs.length} tracks • Swipe card to skip',
-                      style: TextStyle(
-                        color: SpotifyColors.textSecondary,
-                        fontSize: 12,
-                      ),
+                  ),
+                  const SizedBox(width: 10),
+                  IconButton(
+                    tooltip: 'Next card',
+                    onPressed: count > 1 ? next : null,
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size(44, 44),
+                      backgroundColor: SpotifyColors.surface,
+                      foregroundColor: SpotifyColors.textPrimary,
+                      side: BorderSide(color: SpotifyColors.divider),
                     ),
-                  ],
+                    icon: const Icon(Icons.arrow_forward_rounded, size: 21),
+                  ),
+                ],
+              ),
+            ),
+            Focus(
+              onKeyEvent: (_, event) {
+                if (event is KeyDownEvent &&
+                    count > 1 &&
+                    (event.logicalKey == LogicalKeyboardKey.arrowLeft ||
+                        event.logicalKey == LogicalKeyboardKey.arrowRight)) {
+                  next();
+                  return KeyEventResult.handled;
+                }
+                return KeyEventResult.ignored;
+              },
+              child: ArtworkTint(
+                url: current.imageUrl,
+                fallback: moodColor(current.category),
+                builder: (context, tint) => AnimatedContainer(
+                  duration: duration,
+                  width: width,
+                  height: cardSize + 40,
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: const Alignment(.15, .10),
+                      radius: .60,
+                      colors: [
+                        tint.withValues(
+                          alpha: SpotifyColors.isDark ? .25 : .22,
+                        ),
+                        tint.withValues(alpha: .065),
+                        tint.withValues(alpha: 0),
+                      ],
+                    ),
+                  ),
+                  child: ClipRect(
+                    child: Stack(
+                      alignment: const Alignment(-.18, .03),
+                      children: [
+                        for (var index = count - 1; index > 0; index--)
+                          Transform(
+                            alignment: Alignment.center,
+                            transform: Matrix4.identity()
+                              ..translateByDouble(
+                                index * 13.0 - progress * 8,
+                                index * 5.0,
+                                0,
+                                1,
+                              )
+                              ..rotateZ((index - progress * .62) * .078)
+                              ..scaleByDouble(
+                                1 - index * .036 + progress * .022,
+                                1 - index * .036 + progress * .022,
+                                1,
+                                1,
+                              ),
+                            child: SizedBox.square(
+                              key: ValueKey('back:${queue[index].songKey}'),
+                              dimension: cardSize,
+                              child: _Sleeve(
+                                song: queue[index],
+                                shade: index * .16,
+                              ),
+                            ),
+                          ),
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onHorizontalDragUpdate: count > 1
+                              ? (details) {
+                                  if (_animating) return;
+                                  setState(() {
+                                    final delta = details.primaryDelta ?? 0;
+                                    _drag += _drag.abs() > cardSize * .44
+                                        ? delta * .55
+                                        : delta;
+                                  });
+                                }
+                              : null,
+                          onHorizontalDragCancel: () => _settle(
+                            advance: false,
+                            direction: 0,
+                            width: width,
+                          ),
+                          onHorizontalDragEnd: count > 1
+                              ? (details) {
+                                  final velocity = details.primaryVelocity ?? 0;
+                                  final advance =
+                                      _drag.abs() >= cardSize * .24 ||
+                                      (_drag.abs() > 22 &&
+                                          velocity.abs() > 570);
+                                  _settle(
+                                    advance: advance,
+                                    direction: _drag < 0 ? -1 : 1,
+                                    width: width,
+                                  );
+                                }
+                              : null,
+                          child: Transform(
+                            alignment: Alignment.center,
+                            transform: Matrix4.identity()
+                              ..setEntry(3, 2, .0008)
+                              ..translateByDouble(_drag, 0, 0, 1)
+                              ..rotateZ((_drag / 750).clamp(-.22, .22))
+                              ..rotateY((_drag / 1800).clamp(-.12, .12)),
+                            child: SizedBox.square(
+                              dimension: cardSize,
+                              child: HeroMode(
+                                enabled: !reduce,
+                                child: Hero(
+                                  tag: 'walk-in:${current.songKey}',
+                                  child: _Sleeve(
+                                    song: current,
+                                    playing: playing,
+                                    onOpen: () =>
+                                        widget.onOpenSong(current, queue),
+                                    onPlay: isCurrent
+                                        ? widget.onTogglePlay
+                                        : () =>
+                                              widget.onPlaySong(current, queue),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
-              TextButton.icon(
-                onPressed: _cycleNext,
-                icon: Icon(
-                  Icons.skip_next_rounded,
-                  size: 18,
-                  color: SpotifyColors.orangeAccent,
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+double uiLerp(double start, double end, double value) =>
+    start + (end - start) * value;
+
+class _Sleeve extends StatelessWidget {
+  const _Sleeve({
+    required this.song,
+    this.shade = 0,
+    this.playing = false,
+    this.onOpen,
+    this.onPlay,
+  });
+  final Song song;
+  final double shade;
+  final bool playing;
+  final VoidCallback? onOpen;
+  final VoidCallback? onPlay;
+
+  @override
+  Widget build(BuildContext context) {
+    final main = onOpen != null;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(23),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: main ? .31 : .19),
+            blurRadius: main ? 13 : 7,
+            offset: Offset(0, main ? 6 : 3),
+          ),
+        ],
+      ),
+      child: Material(
+        borderRadius: BorderRadius.circular(23),
+        clipBehavior: Clip.antiAlias,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            AlbumArt(url: song.imageUrl, accent: moodColor(song.category)),
+            if (!main) ColoredBox(color: Colors.black.withValues(alpha: shade)),
+            if (main) ...[
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.transparent,
+                      Color(0x20000000),
+                      Color(0xEC121014),
+                    ],
+                    stops: [.34, .50, 1],
+                  ),
                 ),
-                label: Text(
-                  'Next Card',
-                  style: TextStyle(
-                    color: SpotifyColors.orangeAccent,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 12.5,
+              ),
+              Semantics(
+                key: ValueKey('open-card:${song.songKey}'),
+                button: true,
+                label: 'Open ${song.title}',
+                child: InkWell(onTap: onOpen),
+              ),
+              Positioned(
+                top: 13,
+                left: 13,
+                right: 66,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: const Color(0xDB1B1819),
+                      borderRadius: BorderRadius.circular(15),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      child: Text(
+                        song.category,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: Color(0xFFFFE9D9),
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                top: 10,
+                right: 10,
+                child: IconButton.filled(
+                  onPressed: onPlay,
+                  tooltip: playing
+                      ? 'Pause ${song.title}'
+                      : 'Play ${song.title}',
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size(46, 46),
+                    backgroundColor: SpotifyColors.accentFill,
+                    foregroundColor: SpotifyColors.onFill,
+                  ),
+                  icon: AnimatedSwitcher(
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 140),
+                    child: Icon(
+                      playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                      key: ValueKey(playing),
+                      size: 25,
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                bottom: 15,
+                left: 16,
+                right: 16,
+                child: IgnorePointer(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        song.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 21,
+                          height: 1.09,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        song.artist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Color(0xFFEEE2D7),
+                          fontSize: 13,
+                          height: 1.12,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ],
-          ),
-        ),
-        Center(
-          child: SizedBox(
-            width: 248,
-            height: 248,
-            child: Stack(
-              clipBehavior: Clip.none,
-              alignment: Alignment.center,
-              children: [
-                for (var pos = visible - 1; pos >= 0; pos--)
-                  _buildCardAtPosition(pos, dragProgress, isTopActive),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildCardAtPosition(int pos, double dragProgress, bool isTopActive) {
-    final songIndex = _order[pos];
-    final song = widget.songs[songIndex];
-    final isTop = pos == 0;
-    final accent = moodColor(song.category);
-
-    // Fan placement: cards behind rotate & scale down, lifting as top card is dragged.
-    final lift = isTop ? 0.0 : dragProgress * 0.45;
-    final effectivePos = (pos - lift).clamp(0.0, visibleCountFloat);
-    final fanAngle = effectivePos * 0.085; // ~5 deg per card
-    final fanScale = 1.0 - effectivePos * 0.065;
-    final fanDx = effectivePos * 10.0;
-    final fanDy = effectivePos * 6.0;
-
-    final tx = isTop ? _dragOffset.dx : fanDx;
-    final ty = isTop ? _dragOffset.dy : fanDy;
-    final tiltY = isTop ? (_dragOffset.dx / 240.0).clamp(-0.45, 0.45) : 0.0;
-    final tiltX = isTop ? (-_dragOffset.dy / 240.0).clamp(-0.35, 0.35) : 0.0;
-    final spin = isTop ? (_dragOffset.dx / 300.0).clamp(-0.2, 0.2) : fanAngle;
-    final scale = isTop ? (_isDragging ? 1.03 : 1.0) : fanScale;
-
-    final matrix = Matrix4.identity()
-      ..setEntry(3, 2, 0.0012)
-      ..translateByDouble(tx, ty, 0.0, 1.0)
-      ..rotateX(tiltX)
-      ..rotateY(tiltY)
-      ..rotateZ(spin)
-      ..scaleByDouble(scale, scale, 1.0, 1.0);
-
-    final cardWidget = Transform(
-      alignment: const Alignment(0.75, 0.85),
-      transform: matrix,
-      child: _StackCardFace(
-        song: song,
-        accent: accent,
-        shadeOpacity: isTop ? 0.0 : (effectivePos * 0.14).clamp(0.0, 0.48),
-        isTop: isTop,
-        isPlaying: isTop && isTopActive,
-      ),
-    );
-
-    if (!isTop) return cardWidget;
-
-    return GestureDetector(
-      onTap: () {
-        if (widget.currentSong?.songKey == song.songKey) {
-          widget.onTogglePlay();
-        } else {
-          final queue = _order.map((i) => widget.songs[i]).toList();
-          widget.onPlaySong(song, queue);
-        }
-      },
-      onPanStart: (_) {
-        _springCtrl.stop();
-        setState(() => _isDragging = true);
-      },
-      onPanUpdate: (details) {
-        setState(() {
-          _dragOffset += details.delta;
-        });
-      },
-      onPanEnd: (details) {
-        setState(() => _isDragging = false);
-        final v = details.velocity.pixelsPerSecond;
-        final flick = v.distance > 550 && _dragOffset.distance > 18;
-        if (_dragOffset.distance > 85 || flick) {
-          final dir = v.distance > 250 ? v : _dragOffset;
-          final norm = dir.distance > 0 ? dir / dir.distance : const Offset(1, -0.3);
-          _springTo(norm * 360.0, sendToBackAfter: true, velocity: v);
-        } else {
-          _springTo(Offset.zero, velocity: v);
-        }
-      },
-      child: cardWidget,
-    );
-  }
-
-  double get visibleCountFloat => widget.visibleCount.toDouble();
-}
-
-class _StackCardFace extends StatelessWidget {
-  const _StackCardFace({
-    required this.song,
-    required this.accent,
-    required this.shadeOpacity,
-    required this.isTop,
-    required this.isPlaying,
-  });
-
-  final Song song;
-  final Color accent;
-  final double shadeOpacity;
-  final bool isTop;
-  final bool isPlaying;
-
-  @override
-  Widget build(BuildContext context) {
-    final url = song.imageUrl?.trim() ?? '';
-
-    return RepaintBoundary(
-      child: Container(
-        width: 224,
-        height: 224,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: isTop
-                ? accent.withValues(alpha: 0.75)
-                : SpotifyColors.divider,
-            width: isTop ? 1.5 : 1.0,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: isTop ? 0.35 : 0.2),
-              blurRadius: isTop ? 12 : 6,
-              offset: const Offset(0, 6),
-            ),
           ],
-        ),
-      clipBehavior: Clip.antiAlias,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (url.isNotEmpty)
-            CachedNetworkImage(
-              imageUrl: url,
-              fit: BoxFit.cover,
-              errorWidget: (_, _, _) => _fallback(),
-            )
-          else
-            _fallback(),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Colors.transparent,
-                  Colors.black.withValues(alpha: 0.84),
-                ],
-                stops: const [0.35, 1.0],
-              ),
-            ),
-          ),
-          if (shadeOpacity > 0)
-            Container(color: Colors.black.withValues(alpha: shadeOpacity)),
-          Positioned(
-            top: 10,
-            left: 10,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.65),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: accent.withValues(alpha: 0.85)),
-              ),
-              child: Text(
-                song.category,
-                style: TextStyle(
-                  color: accent,
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ),
-          if (isTop)
-            Positioned(
-              top: 10,
-              right: 10,
-              child: Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: SpotifyColors.orangeAccent,
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                  color: SpotifyColors.onAccent,
-                  size: 20,
-                ),
-              ),
-            ),
-          Positioned(
-            left: 12,
-            right: 12,
-            bottom: 12,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  song.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: SpotifyColors.cream,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  song.artist,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: SpotifyColors.cream.withValues(alpha: 0.78),
-                    fontSize: 12,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      ),
-    );
-  }
-
-  Widget _fallback() {
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            accent.withValues(alpha: 0.85),
-            SpotifyColors.inkElevated,
-          ],
-        ),
-      ),
-      child: Center(
-        child: Icon(
-          Icons.music_note_rounded,
-          color: SpotifyColors.cream.withValues(alpha: 0.85),
-          size: 56,
         ),
       ),
     );

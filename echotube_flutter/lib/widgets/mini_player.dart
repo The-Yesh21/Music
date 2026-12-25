@@ -1,257 +1,396 @@
-import 'package:cached_network_image/cached_network_image.dart';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../models/song.dart';
 import '../screens/now_playing_screen.dart';
 import '../state/app_controller.dart';
 import '../theme/spotify_theme.dart';
+import 'album_art.dart';
 
 class MiniPlayer extends StatelessWidget {
-  const MiniPlayer({
-    super.key,
-    required this.controller,
-  });
-
+  const MiniPlayer({super.key, required this.controller});
   final AppController controller;
 
   @override
   Widget build(BuildContext context) {
     final handler = controller.audioHandler;
-
     return ValueListenableBuilder<Song?>(
       valueListenable: handler.currentSongNotifier,
-      builder: (context, currentSong, _) {
-        if (currentSong == null) return const SizedBox.shrink();
+      builder: (context, current, _) {
+        if (current == null) return const SizedBox.shrink();
+        final song =
+            controller.songs
+                .where((s) => s.songKey == current.songKey)
+                .firstOrNull ??
+            current;
+        final reduceMotion =
+            MediaQuery.disableAnimationsOf(context) ||
+            controller.isBatterySaver;
+        final motion = reduceMotion
+            ? Duration.zero
+            : const Duration(milliseconds: 250);
+        void expand() => openNowPlaying(
+          context,
+          controller,
+          artworkTag: playbackArtworkTag(song.songKey),
+        );
 
-        return ListenableBuilder(
-          listenable: controller,
-          builder: (context, _) {
-            final liveSong = controller.songs
-                    .where((s) => s.songKey == currentSong.songKey)
-                    .firstOrNull ??
-                currentSong;
-            final accent = moodColor(liveSong.category);
-
-            return Padding(
-              padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: Material(
-                color: SpotifyColors.elevated,
-                borderRadius: BorderRadius.circular(10),
-                clipBehavior: Clip.antiAlias,
-                elevation: 6,
-                child: InkWell(
-                  onTap: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        fullscreenDialog: true,
-                        builder: (_) => NowPlayingScreen(controller: controller),
-                      ),
-                    );
-                  },
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
-                        child: Row(
+        return SafeArea(
+          top: false,
+          bottom: false,
+          minimum: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+          child: Center(
+            heightFactor: 1,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 556),
+              child: ArtworkTint(
+                url: song.imageUrl,
+                fallback: moodColor(song.category),
+                builder: (context, tint) => AnimatedContainer(
+                  duration: motion,
+                  decoration: ShapeDecoration(
+                    color: ambientSurface(
+                      tint,
+                      SpotifyColors.surface,
+                      strength: SpotifyColors.isDark ? .19 : .10,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(18),
+                      side: BorderSide(color: SpotifyColors.divider),
+                    ),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: StreamBuilder<bool>(
+                      stream: handler.playingStream,
+                      initialData: handler.isPlaying,
+                      builder: (context, snapshot) {
+                        final playing = snapshot.data ?? false;
+                        return Column(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            _ArtworkThumb(
-                              imageUrl: liveSong.imageUrl,
-                              accent: accent,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(8, 5, 4, 5),
+                              child: Row(
                                 children: [
-                                  Text(
-                                    liveSong.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: SpotifyColors.textPrimary,
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w600,
+                                  Expanded(
+                                    child: Semantics(
+                                      key: const ValueKey('expand-player'),
+                                      button: true,
+                                      label: 'Open Now Playing',
+                                      child: GestureDetector(
+                                        onVerticalDragEnd: (details) {
+                                          if ((details.primaryVelocity ?? 0) <
+                                              -120) {
+                                            expand();
+                                          }
+                                        },
+                                        child: InkWell(
+                                          onTap: expand,
+                                          borderRadius: BorderRadius.circular(
+                                            10,
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              HeroMode(
+                                                enabled: !reduceMotion,
+                                                child: Hero(
+                                                  tag: playbackArtworkTag(
+                                                    song.songKey,
+                                                  ),
+                                                  child: ClipRRect(
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          10,
+                                                        ),
+                                                    child: SizedBox.square(
+                                                      dimension: 45,
+                                                      child: AlbumArt(
+                                                        url: song.imageUrl,
+                                                        accent: tint,
+                                                        decodeWidth: 128,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 9),
+                                              Expanded(
+                                                child: Padding(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        vertical: 6,
+                                                      ),
+                                                  child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .start,
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    children: [
+                                                      Text(
+                                                        song.title,
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: Theme.of(context)
+                                                            .textTheme
+                                                            .titleSmall
+                                                            ?.copyWith(
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w700,
+                                                            ),
+                                                      ),
+                                                      const SizedBox(height: 2),
+                                                      Text(
+                                                        '${song.artist} · ${playing ? 'Playing' : 'Paused'}',
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: Theme.of(context)
+                                                            .textTheme
+                                                            .bodySmall
+                                                            ?.copyWith(
+                                                              color: SpotifyColors
+                                                                  .textSecondary,
+                                                            ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
                                     ),
                                   ),
-                                  const SizedBox(height: 2),
-                                  StreamBuilder<Duration>(
-                                    stream: handler.positionStream,
-                                    initialData: Duration.zero,
-                                    builder: (context, posSnap) {
-                                      return StreamBuilder<Duration?>(
-                                        stream: handler.durationStream,
-                                        builder: (context, durSnap) {
-                                          final pos = posSnap.data ?? Duration.zero;
-                                          final dur = durSnap.data;
-                                          final timeText = dur != null && dur > Duration.zero
-                                              ? ' • ${_fmt(pos)} / ${_fmt(dur)}'
-                                              : '';
-                                          return Text(
-                                            '${liveSong.artist}$timeText',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              color: SpotifyColors.textSecondary,
-                                              fontSize: 12,
-                                            ),
-                                          );
-                                        },
-                                      );
-                                    },
+                                  if (MediaQuery.sizeOf(context).width > 350)
+                                    Padding(
+                                      padding: const EdgeInsets.only(left: 4),
+                                      child: PlaybackMeter(
+                                        playing: playing,
+                                        still: reduceMotion,
+                                      ),
+                                    ),
+                                  _control(
+                                    tooltip: song.isLiked ? 'Unlike' : 'Like',
+                                    onPressed: () =>
+                                        controller.toggleLike(song),
+                                    icon: AnimatedSwitcher(
+                                      duration: motion,
+                                      transitionBuilder: (child, animation) =>
+                                          ScaleTransition(
+                                            scale: Tween(
+                                              begin: .74,
+                                              end: 1.0,
+                                            ).animate(animation),
+                                            child: child,
+                                          ),
+                                      child: Icon(
+                                        song.isLiked
+                                            ? Icons.favorite_rounded
+                                            : Icons.favorite_border_rounded,
+                                        key: ValueKey(song.isLiked),
+                                        size: 21,
+                                        color: song.isLiked
+                                            ? SpotifyColors.orangeAccent
+                                            : SpotifyColors.textSecondary,
+                                      ),
+                                    ),
+                                  ),
+                                  ValueListenableBuilder<bool>(
+                                    valueListenable:
+                                        handler.isResolvingNotifier,
+                                    builder: (_, resolving, _) => _control(
+                                      tooltip: resolving
+                                          ? 'Preparing audio'
+                                          : (playing ? 'Pause' : 'Play'),
+                                      onPressed: resolving
+                                          ? null
+                                          : (playing
+                                                ? handler.pause
+                                                : handler.play),
+                                      icon: AnimatedSwitcher(
+                                        duration: motion,
+                                        child: resolving
+                                            ? const SizedBox.square(
+                                                dimension: 18,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                    ),
+                                              )
+                                            : Icon(
+                                                playing
+                                                    ? Icons.pause_rounded
+                                                    : Icons.play_arrow_rounded,
+                                                key: ValueKey(playing),
+                                                size: 26,
+                                                color: SpotifyColors.onFill,
+                                              ),
+                                      ),
+                                      emphasized: !resolving,
+                                    ),
+                                  ),
+                                  _control(
+                                    tooltip: 'Next track',
+                                    onPressed: handler.skipToNext,
+                                    icon: const Icon(
+                                      Icons.skip_next_rounded,
+                                      size: 23,
+                                    ),
                                   ),
                                 ],
                               ),
                             ),
-                            IconButton(
-                              onPressed: () => controller.toggleLike(liveSong),
-                              icon: Icon(
-                                liveSong.isLiked
-                                    ? Icons.favorite
-                                    : Icons.favorite_border,
-                                color: liveSong.isLiked
-                                    ? SpotifyColors.spotifyGreen
-                                    : SpotifyColors.textSecondary,
-                                size: 22,
-                              ),
-                              tooltip:
-                                  liveSong.isLiked ? 'Unlike' : 'Save to Liked',
-                            ),
-                            ValueListenableBuilder<bool>(
-                              valueListenable: handler.isResolvingNotifier,
-                              builder: (context, isResolving, _) {
-                                if (isResolving) {
-                                  return Padding(
-                                    padding: EdgeInsets.all(12),
-                                    child: SizedBox(
-                                      width: 20,
-                                      height: 20,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2.2,
-                                        color: SpotifyColors.textPrimary,
-                                      ),
-                                    ),
-                                  );
-                                }
-                                return StreamBuilder<bool>(
-                                  stream: handler.playingStream,
-                                  initialData: handler.isPlaying,
-                                  builder: (context, snapshot) {
-                                    final isPlaying = snapshot.data ?? false;
-                                    return IconButton(
-                                      onPressed: () {
-                                        if (isPlaying) {
-                                          handler.pause();
-                                        } else {
-                                          handler.play();
-                                        }
+                            SizedBox(
+                              height: 3,
+                              child: StreamBuilder<Duration?>(
+                                stream: handler.durationStream,
+                                builder: (context, duration) =>
+                                    StreamBuilder<Duration>(
+                                      stream: handler.positionStream,
+                                      builder: (context, position) {
+                                        final total =
+                                            duration.data?.inMilliseconds ?? 0;
+                                        final current =
+                                            position.data?.inMilliseconds ?? 0;
+                                        return LinearProgressIndicator(
+                                          value: total > 0
+                                              ? (current / total).clamp(
+                                                  0.0,
+                                                  1.0,
+                                                )
+                                              : 0,
+                                          backgroundColor:
+                                              SpotifyColors.divider,
+                                          color: SpotifyColors.orangeAccent,
+                                        );
                                       },
-                                      icon: Icon(
-                                        isPlaying
-                                            ? Icons.pause_rounded
-                                            : Icons.play_arrow_rounded,
-                                        color: SpotifyColors.textPrimary,
-                                        size: 28,
-                                      ),
-                                      tooltip: isPlaying ? 'Pause' : 'Play',
-                                    );
-                                  },
-                                );
-                              },
-                            ),
-                            IconButton(
-                              onPressed: handler.skipToNext,
-                              icon: Icon(
-                                Icons.skip_next_rounded,
-                                color: SpotifyColors.textPrimary,
-                                size: 26,
+                                    ),
                               ),
-                              tooltip: 'Next',
                             ),
                           ],
-                        ),
-                      ),
-                      StreamBuilder<Duration>(
-                        stream: handler.positionStream,
-                        initialData: Duration.zero,
-                        builder: (context, posSnap) {
-                          return StreamBuilder<Duration?>(
-                            stream: handler.durationStream,
-                            builder: (context, durSnap) {
-                              final pos = posSnap.data?.inMilliseconds ?? 0;
-                              final dur = durSnap.data?.inMilliseconds ?? 0;
-                              final progress = dur > 0
-                                  ? (pos / dur).clamp(0.0, 1.0)
-                                  : 0.0;
-                              return LinearProgressIndicator(
-                                value: progress,
-                                minHeight: 2.2,
-                                backgroundColor:
-                                    Colors.white.withValues(alpha: 0.12),
-                                valueColor: AlwaysStoppedAnimation<Color>(
-                                  accent,
-                                ),
-                              );
-                            },
-                          );
-                        },
-                      ),
-                    ],
+                        );
+                      },
+                    ),
                   ),
                 ),
               ),
-            );
-          },
+            ),
+          ),
         );
       },
     );
   }
-}
 
-String _fmt(Duration d) {
-  final totalSeconds = d.inSeconds < 0 ? 0 : d.inSeconds;
-  final mins = totalSeconds ~/ 60;
-  final secs = totalSeconds % 60;
-  return '$mins:${secs.toString().padLeft(2, '0')}';
-}
-
-class _ArtworkThumb extends StatelessWidget {
-  const _ArtworkThumb({
-    required this.imageUrl,
-    required this.accent,
-  });
-
-  final String? imageUrl;
-  final Color accent;
-
-  @override
-  Widget build(BuildContext context) {
-    final url = imageUrl?.trim() ?? '';
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(6),
-      child: SizedBox(
-        width: 44,
-        height: 44,
-        child: url.isNotEmpty
-            ? CachedNetworkImage(
-                imageUrl: url,
-                fit: BoxFit.cover,
-                placeholder: (_, _) => _fallback(),
-                errorWidget: (_, _, _) => _fallback(),
+  Widget _control({
+    required String tooltip,
+    required VoidCallback? onPressed,
+    required Widget icon,
+    bool emphasized = false,
+  }) {
+    return SizedBox.square(
+      dimension: 44,
+      child: IconButton(
+        tooltip: tooltip,
+        onPressed: onPressed,
+        icon: emphasized
+            ? DecoratedBox(
+                decoration: BoxDecoration(
+                  color: SpotifyColors.accentFill,
+                  shape: BoxShape.circle,
+                ),
+                child: SizedBox.square(
+                  dimension: 34,
+                  child: Center(child: icon),
+                ),
               )
-            : _fallback(),
+            : icon,
+        padding: EdgeInsets.zero,
       ),
     );
   }
+}
 
-  Widget _fallback() {
-    return Container(
-      color: accent.withValues(alpha: 0.25),
-      child: Icon(
-        Icons.music_note_rounded,
-        color: accent,
-        size: 22,
+class PlaybackMeter extends StatefulWidget {
+  const PlaybackMeter({super.key, required this.playing, required this.still});
+  final bool playing;
+  final bool still;
+
+  @override
+  State<PlaybackMeter> createState() => _PlaybackMeterState();
+}
+
+class _PlaybackMeterState extends State<PlaybackMeter>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _phase = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 920),
+  );
+
+  void _update() {
+    if (widget.playing && !widget.still) {
+      if (!_phase.isAnimating) _phase.repeat();
+    } else {
+      _phase.stop();
+      _phase.reset();
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _update();
+  }
+
+  @override
+  void didUpdateWidget(PlaybackMeter oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _update();
+  }
+
+  @override
+  void dispose() {
+    _phase.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ExcludeSemantics(
+      child: RepaintBoundary(
+        child: AnimatedBuilder(
+          animation: _phase,
+          builder: (context, _) => Row(
+            children: [
+              for (var i = 0; i < 3; i++)
+                Container(
+                  width: 2,
+                  height: widget.playing
+                      ? 4 +
+                            7 *
+                                (.5 +
+                                    .5 *
+                                        math.sin(
+                                          _phase.value * math.pi * 2 + i * 1.65,
+                                        ))
+                      : 3,
+                  margin: const EdgeInsets.only(right: 2),
+                  decoration: BoxDecoration(
+                    color: widget.playing
+                        ? SpotifyColors.orangeAccent
+                        : SpotifyColors.textSecondary,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }

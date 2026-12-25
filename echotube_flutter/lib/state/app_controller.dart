@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/database_helper.dart';
 import '../models/song.dart';
+import '../models/song_identity.dart';
 import '../services/audio_player_service.dart';
 import '../services/cloud_sync_service.dart';
 import '../services/jiosaavn_service.dart';
@@ -462,7 +463,12 @@ class AppController extends ChangeNotifier {
         contextEvents: _tasteEvents,
         limit: 15,
       );
-      _discoveredRecommendations = results;
+      _discoveredRecommendations = results.where((item) {
+        final candidate = SongIdentity(
+          item.track.toSong(item.suggestedCategory),
+        );
+        return !_removedDiscoveries.any(candidate.matches);
+      }).toList();
     } catch (_) {
       // Keep previous recommendations if offline.
     } finally {
@@ -565,40 +571,37 @@ class AppController extends ChangeNotifier {
     unawaited(refreshDiscovery());
   }
 
+  final _removedDiscoveries = <SongIdentity>[];
+
   Future<void> removeSong(Song song) async {
-    await db.markRemoved(song.songKey, true);
-    _songs = _songs.where((s) => s.songKey != song.songKey).toList();
-    _sessionWalkInStack = _sessionWalkInStack
-        .where((s) => s.songKey != song.songKey)
+    await db.setRecordingRemoved(song, true);
+    final target = SongIdentity(song);
+    _removedDiscoveries.add(target);
+    _discoveredRecommendations = _discoveredRecommendations
+        .where(
+          (item) => !target.matches(
+            SongIdentity(item.track.toSong(item.suggestedCategory)),
+          ),
+        )
         .toList();
-
-    final isPlayingRemoved =
-        audioHandler.currentSongNotifier.value?.songKey == song.songKey;
-    final activeQueue = List<Song>.from(audioHandler.queueNotifier.value);
-    if (activeQueue.any((s) => s.songKey == song.songKey)) {
-      if (isPlayingRemoved && activeQueue.length > 1) {
-        await audioHandler.skipToNext();
-      }
-      final cleaned = audioHandler.queueNotifier.value
-          .where((s) => s.songKey != song.songKey)
-          .toList();
-      audioHandler.queueNotifier.value = cleaned;
-    }
-
-    _recomputeRecommendations();
+    await _reloadFromDb();
     notifyListeners();
+    unawaited(audioHandler.removeRecordingFromQueue(target));
   }
 
   Future<void> restoreSong(Song song) async {
-    await db.insertSongIfMissing(song.copyWith(isRemoved: false));
-    await db.markRemoved(song.songKey, false);
+    await db.setRecordingRemoved(song, false);
+    _removedDiscoveries.removeWhere(SongIdentity(song).matches);
     await _reloadFromDb();
     notifyListeners();
+    unawaited(refreshDiscovery());
   }
 
   Song? findLibrarySongForTrack(JioSaavnTrack track) {
-    final key = Song.computeKey(track.title, track.artist);
-    return _songs.where((s) => s.songKey == key).firstOrNull;
+    final target = SongIdentity(track.toSong('Happy'));
+    return _songs
+        .where((song) => target.matches(SongIdentity(song)))
+        .firstOrNull;
   }
 
   String _inferCategoryForTrack(JioSaavnTrack track) {
@@ -698,8 +701,13 @@ class AppController extends ChangeNotifier {
     String category,
   ) async {
     final quality = audioHandler.qualityNotifier.value;
-    final existing = findLibrarySongForTrack(track);
     final base = track.toSong(category, quality: quality);
+    final target = SongIdentity(base);
+    final existing =
+        findLibrarySongForTrack(track) ??
+        (await db.getAllSongs(includeRemoved: true))
+            .where((song) => target.matches(SongIdentity(song)))
+            .firstOrNull;
     final emotionLabel = TasteEngine.instance.classifyEmotion(base).label;
 
     final song = (existing ?? base).copyWith(
@@ -721,6 +729,8 @@ class AppController extends ChangeNotifier {
       pendingSync: true,
       createdAt: DateTime.now().millisecondsSinceEpoch,
     );
+    await db.setRecordingRemoved(song, false);
+    _removedDiscoveries.removeWhere(SongIdentity(song).matches);
     await db.saveCustomSong(song);
     audioHandler.updateSongInQueue(song);
     await _reloadFromDb();

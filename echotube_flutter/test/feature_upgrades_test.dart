@@ -537,9 +537,9 @@ void main() {
       expect(all.first.pendingSync, isTrue);
 
       // Removing hides it from getAllSongs(); un-marking restores it intact.
-      await helper.markRemoved(updated.songKey, true);
+      await helper.setRecordingRemoved(updated, true);
       expect(await helper.getAllSongs(), isEmpty);
-      await helper.markRemoved(updated.songKey, false);
+      await helper.setRecordingRemoved(updated, false);
       final restored = await helper.getAllSongs();
       expect(restored.length, 1);
       expect(restored.first.songKey, updated.songKey);

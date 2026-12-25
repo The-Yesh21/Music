@@ -400,14 +400,30 @@ class DatabaseHelper {
     );
   }
 
-  Future<void> markRemoved(String songKey, bool removed) async {
+  Future<void> setRecordingRemoved(Song song, bool removed) async {
     final db = await database;
-    await db.update(
-      songsTable,
-      {'is_removed': removed ? 1 : 0},
-      where: 'song_key = ?',
-      whereArgs: [songKey],
-    );
+    final target = SongIdentity(song);
+    await db.transaction((txn) async {
+      await txn.insert(
+        songsTable,
+        song.copyWith(isRemoved: removed).toDbMap(),
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+      final rows = await txn.query(songsTable);
+      final batch = txn.batch();
+      for (final alias in rows.map(Song.fromDbMap)) {
+        if (alias.isRemoved == removed || !target.matches(SongIdentity(alias))) {
+          continue;
+        }
+        batch.update(
+          songsTable,
+          {'is_removed': removed ? 1 : 0},
+          where: 'song_key = ?',
+          whereArgs: [alias.songKey],
+        );
+      }
+      await batch.commit(noResult: true);
+    });
   }
 
   Future<void> recordPlay(String songKey) async {

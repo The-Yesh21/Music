@@ -284,6 +284,72 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     _broadcastPlaybackState();
   }
 
+  void queueAsNext(Song song) {
+    final current = currentSongNotifier.value;
+    if (current == null) {
+      unawaited(playSong(song));
+      return;
+    }
+    final target = SongIdentity(song);
+    if (target.matches(SongIdentity(current))) return;
+
+    List<Song> insertAfterCurrent(List<Song> songs) {
+      final updated = songs
+          .where((item) => !target.matches(SongIdentity(item)))
+          .toList();
+      final index = updated.indexWhere(
+        (item) => item.songKey == current.songKey,
+      );
+      updated.insert(index < 0 ? 0 : index + 1, song);
+      return updated;
+    }
+
+    _originalQueue = List.unmodifiable(insertAfterCurrent(_originalQueue));
+    final updated = insertAfterCurrent(queueNotifier.value);
+    _currentIndex = updated.indexWhere(
+      (item) => item.songKey == current.songKey,
+    );
+    _setQueue(updated);
+    _broadcastPlaybackState();
+  }
+
+  Future<void> removeRecordingFromQueue(SongIdentity target) async {
+    bool matches(Song song) => target.matches(SongIdentity(song));
+    final current = currentSongNotifier.value;
+    final active = queueNotifier.value;
+    final kept = active.where((song) => !matches(song)).toList();
+    _originalQueue = List.unmodifiable(
+      _originalQueue.where((song) => !matches(song)),
+    );
+
+    if (current == null || !matches(current)) {
+      _currentIndex = kept.indexWhere(
+        (song) => song.songKey == current?.songKey,
+      );
+      _setQueue(kept);
+      _broadcastPlaybackState();
+      return;
+    }
+
+    final keepPlaying = _player.playing || isResolvingNotifier.value;
+    final nextIndex = active
+        .take(_currentIndex < 0 ? 0 : _currentIndex)
+        .where((song) => !matches(song))
+        .length;
+    _flushListenTelemetry(PlaybackEndReason.stopped);
+    _autoSkipCount = 0;
+    _currentIndex = -1;
+    _setQueue(kept);
+    if (kept.isNotEmpty && keepPlaying) {
+      await _loadAndPlayAtIndex(nextIndex % kept.length);
+    } else {
+      final stopping = stop();
+      currentSongNotifier.value = null;
+      mediaItem.add(null);
+      await stopping;
+    }
+  }
+
   void toggleAutoplay() {
     isAutoplayNotifier.value = !isAutoplayNotifier.value;
   }
@@ -726,8 +792,9 @@ class EchoTubeAudioHandler extends BaseAudioHandler
       isResolvingNotifier.value = false;
       _autoSkipCount += 1;
       _flushListenTelemetry(PlaybackEndReason.error);
-      if (_autoSkipCount <= _maxAutoSkipFailures && q.length > 1) {
-        final nextIndex = (_currentIndex + 1) % q.length;
+      final active = queueNotifier.value;
+      if (_autoSkipCount <= _maxAutoSkipFailures && active.length > 1) {
+        final nextIndex = (_currentIndex + 1) % active.length;
         await _loadAndPlayAtIndex(nextIndex, automatic: true);
       } else {
         errorNotifier.value = 'Playback failed: $e';

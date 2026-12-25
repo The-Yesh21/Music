@@ -836,6 +836,7 @@ class _HomeHeader extends StatelessWidget {
             dayPhase: controller.currentDayPhase.name,
             currentSongKey:
                 controller.audioHandler.currentSongNotifier.value?.songKey,
+            audioAnalysisQueue: controller.audioAnalysisQueue,
           ),
         ),
       );

@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../models/song.dart';
+import '../../recommendation/audio/audio_analysis_queue.dart';
+import '../../recommendation/metadata_enricher.dart';
+import '../../recommendation/models/audio_feature_models.dart';
 import '../../recommendation/models/recommendation_models.dart';
 import '../../recommendation/recommendation_config.dart';
 import '../../recommendation/recommendation_engine.dart';
@@ -18,6 +21,7 @@ class RecommendationDebugScreen extends StatefulWidget {
     required this.engine,
     required this.dayPhase,
     this.currentSongKey,
+    this.audioAnalysisQueue,
     this.songsOverride,
     this.eventsOverride,
   });
@@ -25,6 +29,7 @@ class RecommendationDebugScreen extends StatefulWidget {
   final RecommendationEngine engine;
   final String dayPhase;
   final String? currentSongKey;
+  final AudioAnalysisQueue? audioAnalysisQueue;
   final List<Song>? songsOverride;
   final List<dynamic>? eventsOverride;
 
@@ -35,6 +40,7 @@ class RecommendationDebugScreen extends StatefulWidget {
 
 class _RecommendationDebugScreenState extends State<RecommendationDebugScreen> {
   RecommendationDebugSnapshot? _snapshot;
+  AudioAnalysisStats _audioStats = AudioAnalysisStats.empty;
   late RecommendationConfig _draftConfig;
   bool _loading = true;
 
@@ -52,9 +58,16 @@ class _RecommendationDebugScreenState extends State<RecommendationDebugScreen> {
       songsOverride: widget.songsOverride,
       eventsOverride: widget.eventsOverride?.cast(),
     );
+    var stats = AudioAnalysisStats.empty;
+    if (widget.audioAnalysisQueue != null && widget.songsOverride == null) {
+      try {
+        stats = await widget.engine.db.getAudioAnalysisStats();
+      } catch (_) {}
+    }
     if (!mounted) return;
     setState(() {
       _snapshot = snap;
+      _audioStats = stats;
       _loading = false;
     });
   }
@@ -116,6 +129,14 @@ class _RecommendationDebugScreenState extends State<RecommendationDebugScreen> {
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
               children: [
                 _HealthCard(health: snap.health),
+                if (widget.audioAnalysisQueue != null) ...[
+                  const SizedBox(height: 14),
+                  _AudioAnalysisCard(
+                    queue: widget.audioAnalysisQueue!,
+                    stats: _audioStats,
+                    onFinishedAction: _refresh,
+                  ),
+                ],
                 const SizedBox(height: 14),
                 _SessionProfileCard(
                   snapshot: snap,
@@ -131,7 +152,10 @@ class _RecommendationDebugScreenState extends State<RecommendationDebugScreen> {
                   onCopyJson: _copyConfigJson,
                 ),
                 const SizedBox(height: 14),
-                _QueueBreakdownCard(snapshot: snap),
+                _QueueBreakdownCard(
+                  snapshot: snap,
+                  audioFeatureProvider: widget.engine.audioFeatureProvider,
+                ),
               ],
             ),
     );
@@ -598,10 +622,120 @@ class _WeightSlider extends StatelessWidget {
   }
 }
 
+class _AudioAnalysisCard extends StatelessWidget {
+  const _AudioAnalysisCard({
+    required this.queue,
+    required this.stats,
+    required this.onFinishedAction,
+  });
+
+  final AudioAnalysisQueue queue;
+  final AudioAnalysisStats stats;
+  final VoidCallback onFinishedAction;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<AudioAnalysisProgress>(
+      valueListenable: queue.progressNotifier,
+      builder: (context, progress, _) {
+        return Card(
+          color: SpotifyColors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: SpotifyColors.divider),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.graphic_eq_rounded,
+                        size: 18, color: SpotifyColors.accent),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Audio Features & DSP',
+                      style: TextStyle(
+                        color: SpotifyColors.textPrimary,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Analyzed ${stats.doneCount} / ${stats.totalLocalSongs} local tracks (${stats.failedCount} failed)',
+                  style: TextStyle(
+                    color: SpotifyColors.textSecondary,
+                    fontSize: 12,
+                  ),
+                ),
+                if (progress.isRunning) ...[
+                  const SizedBox(height: 8),
+                  LinearProgressIndicator(
+                    value: progress.total > 0 ? progress.fraction : null,
+                    color: SpotifyColors.accent,
+                  ),
+                  if (progress.currentTrackTitle != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        'Scanning: ${progress.currentTrackTitle}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: SpotifyColors.textSecondary,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ),
+                ],
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ElevatedButton.icon(
+                      onPressed: progress.isRunning
+                          ? null
+                          : () {
+                              queue
+                                  .start(checkFileChanges: true)
+                                  .whenComplete(onFinishedAction);
+                            },
+                      icon: const Icon(Icons.radar_rounded, size: 16),
+                      label: const Text('Scan Local Audio'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: progress.isRunning || stats.failedCount == 0
+                          ? null
+                          : () {
+                              queue.retryFailed().whenComplete(onFinishedAction);
+                            },
+                      icon: const Icon(Icons.replay_rounded, size: 16),
+                      label: const Text('Retry Failed'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _QueueBreakdownCard extends StatelessWidget {
-  const _QueueBreakdownCard({required this.snapshot});
+  const _QueueBreakdownCard({
+    required this.snapshot,
+    required this.audioFeatureProvider,
+  });
 
   final RecommendationDebugSnapshot snapshot;
+  final AudioFeatureProvider audioFeatureProvider;
 
   @override
   Widget build(BuildContext context) {
@@ -631,6 +765,7 @@ class _QueueBreakdownCard extends StatelessWidget {
                 rank: i + 1,
                 candidate: queue[i],
                 labels: snapshot.enrichedBySongKey[queue[i].song.songKey],
+                audio: audioFeatureProvider.featuresFor(queue[i].song.songKey),
               ),
               if (i < queue.length - 1) Divider(color: SpotifyColors.divider),
             ],
@@ -646,11 +781,13 @@ class _ScoredQueueTile extends StatelessWidget {
     required this.rank,
     required this.candidate,
     this.labels,
+    this.audio,
   });
 
   final int rank;
   final ScoredCandidate candidate;
   final ({String moodLabel, String genreLabel})? labels;
+  final LocalAudioFeatures? audio;
 
   @override
   Widget build(BuildContext context) {
@@ -728,6 +865,12 @@ class _ScoredQueueTile extends StatelessWidget {
               spacing: 5,
               runSpacing: 4,
               children: [
+                if (audio != null && audio!.bpm != null && audio!.bpmConfidence >= 0.20)
+                  _TextPill('${audio!.bpm!.round()} BPM'),
+                if (audio != null && audio!.energy != null)
+                  _TextPill('E: ${audio!.energy!.toStringAsFixed(2)}'),
+                if (audio == null)
+                  const _TextPill('meta only'),
                 _MiniChip('long', b['longSim'] ?? 0.0),
                 _MiniChip('sess', b['sessionSim'] ?? 0.0),
                 _MiniChip('phase', b['dayPhaseScore'] ?? 0.0),
@@ -739,6 +882,31 @@ class _ScoredQueueTile extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _TextPill extends StatelessWidget {
+  const _TextPill(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: SpotifyColors.accentSurface,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          color: SpotifyColors.accent,
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+        ),
       ),
     );
   }

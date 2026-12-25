@@ -8,6 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../data/database_helper.dart';
 import '../models/song.dart';
 import '../models/song_identity.dart';
+import '../recommendation/audio/audio_analysis_queue.dart';
+import '../recommendation/audio/sqlite_audio_feature_provider.dart';
 import '../recommendation/models/recommendation_models.dart';
 import '../recommendation/recommendation_engine.dart';
 import '../services/audio_player_service.dart';
@@ -32,10 +34,11 @@ class AppController extends ChangeNotifier {
     required this.db,
     required this.audioHandler,
     SleepTimerService? sleepTimer,
+    SqliteAudioFeatureProvider? audioFeatureProvider,
     RecommendationEngine? recommendationEngine,
     bool initialDarkMode = true,
-  }) : recommendationEngine =
-           recommendationEngine ?? RecommendationEngine(db: db),
+  }) : audioFeatureProvider =
+           audioFeatureProvider ?? SqliteAudioFeatureProvider(db: db),
        sleepTimer =
            sleepTimer ??
            SleepTimerService(
@@ -51,6 +54,17 @@ class AppController extends ChangeNotifier {
                  ),
              onCancelFadeOut: audioHandler.cancelFadeOut,
            ) {
+    this.recommendationEngine =
+        recommendationEngine ??
+        RecommendationEngine(
+          db: db,
+          audioFeatureProvider: this.audioFeatureProvider,
+        );
+    audioAnalysisQueue = AudioAnalysisQueue(
+      db: db,
+      featureProvider: this.audioFeatureProvider,
+      recommendationEngine: this.recommendationEngine,
+    );
     _isDarkMode = initialDarkMode;
     themeNotifier.value = initialDarkMode;
   }
@@ -58,7 +72,9 @@ class AppController extends ChangeNotifier {
   final DatabaseHelper db;
   final EchoTubeAudioHandler audioHandler;
   final SleepTimerService sleepTimer;
-  final RecommendationEngine recommendationEngine;
+  final SqliteAudioFeatureProvider audioFeatureProvider;
+  late final RecommendationEngine recommendationEngine;
+  late final AudioAnalysisQueue audioAnalysisQueue;
 
   List<Song> _songs = const [];
   List<ListeningContextEvent> _contextEvents = const [];
@@ -436,6 +452,12 @@ class AppController extends ChangeNotifier {
           return more.map((c) => c.song).toList();
         };
     unawaited(sleepTimer.init());
+    unawaited(
+      audioFeatureProvider.refreshFromDb().then((_) {
+        recommendationEngine.invalidateCatalogCache();
+        unawaited(audioAnalysisQueue.start());
+      }).catchError((_) {}),
+    );
     if (!needsArtistSetup) unawaited(refreshDiscovery());
     unawaited(syncNow());
   }
@@ -978,6 +1000,7 @@ class AppController extends ChangeNotifier {
     audioHandler.onAutoplayRefillNeeded = null;
     audioHandler.historyRevision.removeListener(_onHistoryChanged);
     sleepTimer.dispose();
+    audioAnalysisQueue.dispose();
     themeNotifier.dispose();
     super.dispose();
   }

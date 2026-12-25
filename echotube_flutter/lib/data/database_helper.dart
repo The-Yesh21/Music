@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import '../models/song.dart';
+import '../models/song_identity.dart';
 
 enum PlaybackSource { legacy, library, search, recommendation, peaceful }
 
@@ -255,10 +256,10 @@ class DatabaseHelper {
     final db = await database;
     final rows = await db.query(
       songsTable,
-      where: includeRemoved ? null : 'is_removed = 0',
       orderBy: 'is_custom DESC, CASE WHEN is_custom = 1 THEN -created_at ELSE created_at END ASC',
     );
-    return rows.map(Song.fromDbMap).toList();
+    final songs = rows.map(Song.fromDbMap);
+    return includeRemoved ? songs.toList() : SongIdentity.visibleLibrary(songs);
   }
 
   Future<void> insertSongIfMissing(Song song) async {

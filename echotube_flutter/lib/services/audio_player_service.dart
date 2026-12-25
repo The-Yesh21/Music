@@ -9,6 +9,7 @@ import 'package:just_audio/just_audio.dart';
 
 import '../data/database_helper.dart';
 import '../models/song.dart';
+import '../models/song_identity.dart';
 import 'audio_dsp_service.dart';
 import 'google_drive_audio_service.dart';
 import 'jiosaavn_service.dart';
@@ -127,6 +128,13 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     PlaybackSource source = PlaybackSource.library,
   }) async {
     if (songs.isEmpty) return;
+    final selected = SongIdentity(songs[startIndex.clamp(0, songs.length - 1)]);
+    songs = SongIdentity.visibleLibrary(songs);
+    if (songs.isEmpty) return;
+    final selectedIndex = songs.indexWhere(
+      (song) => selected.matches(SongIdentity(song)),
+    );
+    startIndex = selectedIndex < 0 ? 0 : selectedIndex;
 
     _adaptiveQueue =
         source == PlaybackSource.recommendation ||

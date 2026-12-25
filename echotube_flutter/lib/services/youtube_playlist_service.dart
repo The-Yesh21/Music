@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../models/song.dart';
+import '../models/song_identity.dart';
 
 class YouTubePlaylistTrack {
   const YouTubePlaylistTrack({
@@ -270,38 +271,16 @@ class YouTubePlaylistService {
     return tracks;
   }
 
-  /// Checks whether [track] already exists in [existingSongs] by exact key or normalized title.
+  /// Checks whether the recording already exists, including catalog aliases.
   static bool isDuplicateTrack(
     YouTubePlaylistTrack track,
     Iterable<Song> existingSongs,
   ) {
-    final normTitle = normalizeForMatch(track.title);
-    final normArtist = normalizeForMatch(track.artist);
-    final targetKey = Song.computeKey(track.title, track.artist);
-
-    for (final song in existingSongs) {
-      if (song.songKey == targetKey) return true;
-      final existingTitle = normalizeForMatch(song.title);
-      if (existingTitle.isEmpty || existingTitle != normTitle) continue;
-
-      final existingArtist = normalizeForMatch(song.artist);
-      if (normArtist.isEmpty ||
-          existingArtist.isEmpty ||
-          existingArtist.contains(normArtist) ||
-          normArtist.contains(existingArtist)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  static String normalizeForMatch(String text) {
-    return text
-        .toLowerCase()
-        .replaceAll(RegExp(r'\([^)]*\)|\[[^\]]*\]'), ' ')
-        .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
+    final target = SongIdentity(Song.fromCatalogJson({
+      'Title': track.title,
+      'Artist': track.artist,
+    }));
+    return existingSongs.any((song) => target.matches(SongIdentity(song)));
   }
 
   static ({String title, String artist}) cleanTitleAndArtist(

@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../data/database_helper.dart';
 import '../models/song.dart';
+import '../models/song_identity.dart';
 import 'jiosaavn_service.dart';
-import 'youtube_playlist_service.dart';
 
 enum EmotionCluster {
   euphoria(
@@ -840,7 +840,7 @@ class TasteEngine {
     int limit = 15,
   }) async {
     final service = jiosaavn ?? JioSaavnService.instance;
-    final visibleLibrary = allExistingSongs.where((s) => !s.isRemoved).toList();
+    final visibleLibrary = SongIdentity.visibleLibrary(allExistingSongs);
     final profile = buildProfile(
       visibleLibrary,
       favoriteArtists: favoriteArtists,
@@ -959,7 +959,7 @@ class TasteEngine {
     }
 
     final discovered = <DiscoveredRecommendation>[];
-    final seenKeys = <String>{};
+    final knownRecordings = allExistingSongs.map(SongIdentity.new).toList();
 
     // Put learned artists ahead of generic time-of-day seeds.
     final personalized = queries
@@ -997,20 +997,9 @@ class TasteEngine {
               !track.artist.toLowerCase().contains(q.query.toLowerCase())) {
             continue;
           }
-          final key = Song.computeKey(track.title, track.artist);
-          if (!seenKeys.add(key)) continue;
-
-          final ytLike = YouTubePlaylistTrack(
-            videoId: track.id,
-            title: track.title,
-            artist: track.artist,
-          );
-          if (YouTubePlaylistService.isDuplicateTrack(
-            ytLike,
-            allExistingSongs,
-          )) {
-            continue;
-          }
+          final identity = SongIdentity(track.toSong(q.category));
+          if (knownRecordings.any(identity.matches)) continue;
+          knownRecordings.add(identity);
 
           accepted++;
           discovered.add(

@@ -34,7 +34,7 @@ Future<void> main() async {
       androidNotificationChannelId: 'com.echotube.channel.audio',
       androidNotificationChannelName: 'EchoTube Playback',
       androidNotificationIcon: 'mipmap/ic_launcher',
-      notificationColor: Color(0xFFFF6B2C),
+      notificationColor: SpotifyColors.mint,
       artDownscaleWidth: 512,
       artDownscaleHeight: 512,
       fastForwardInterval: Duration(seconds: 10),
@@ -100,11 +100,6 @@ class EchoTubeApp extends StatelessWidget {
                     ready: !controller.isLoading && !controller.startupFailed,
                     returning: returning,
                     failed: controller.startupFailed,
-                    artworkUrl: controller
-                        .audioHandler
-                        .currentSongNotifier
-                        .value
-                        ?.imageUrl,
                     onRetry: () => unawaited(controller.init()),
                     child: shell!,
                   ),

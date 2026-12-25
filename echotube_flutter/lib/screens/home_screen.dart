@@ -6,8 +6,11 @@ import '../data/database_helper.dart';
 import '../models/song.dart';
 import '../state/app_controller.dart';
 import '../theme/spotify_theme.dart';
+import '../ui/screens/recommendation_debug_screen.dart';
+import '../ui/widgets/discovery_shelves_section.dart';
 import '../widgets/album_art.dart';
 import '../widgets/card_stack.dart';
+import '../widgets/music_ui.dart';
 import '../widgets/peaceful_music_card.dart';
 import '../widgets/youtube_import_sheet.dart';
 import 'artist_album_screen.dart';
@@ -33,7 +36,7 @@ class HomeScreen extends StatelessWidget {
       builder: (context, _) {
         if (controller.isLoading) {
           return Center(
-            child: CircularProgressIndicator(color: SpotifyColors.spotifyGreen),
+            child: CircularProgressIndicator(color: SpotifyColors.accent),
           );
         }
 
@@ -41,6 +44,7 @@ class HomeScreen extends StatelessWidget {
         final newlyAdded = controller.newlyAddedSongs;
         final walkInStack = controller.walkInStackSongs;
         final recommendedLib = controller.recommendedLibrary;
+        final discoveryShelves = controller.discoveryShelves;
         final timePicks = controller.timeOfDayRecommendations;
         final dayPhase = controller.currentDayPhase;
         final shelfHeight =
@@ -99,79 +103,34 @@ class HomeScreen extends StatelessWidget {
                 },
               ),
             ),
-            SliverToBoxAdapter(child: _ImportAction(controller: controller)),
-            const SliverToBoxAdapter(child: SizedBox(height: 22)),
+            const SliverToBoxAdapter(child: SizedBox(height: 12)),
             const SliverToBoxAdapter(
-              child: _SectionHeader(title: 'Your collection'),
+              child: _SectionHeader(title: 'Pick a mood'),
             ),
             SliverPadding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
               sliver: SliverGrid(
                 gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2,
-                  mainAxisSpacing: 10,
+                  crossAxisCount: 3,
                   crossAxisSpacing: 10,
-                  mainAxisExtent:
-                      68 +
-                      (MediaQuery.textScalerOf(context).scale(16) - 16).clamp(
-                            0,
-                            38,
-                          ) *
-                          2,
+                  mainAxisSpacing: 10,
+                  mainAxisExtent: (MediaQuery.sizeOf(context).width * .27)
+                      .clamp(96.0, 142.0),
                 ),
                 delegate: SliverChildListDelegate([
-                  _QuickPickTile(
-                    title: 'Liked Songs',
-                    accent: SpotifyColors.orangeAccent,
-                    icon: Icons.favorite_rounded,
-                    songs: controller.likedSongs,
-                    onTap: () => controller.playLiked(shuffle: true),
-                  ),
-                  _QuickPickTile(
-                    title: 'Offline Downloads',
-                    accent: const Color(0xFF469781),
-                    icon: Icons.download_done_rounded,
-                    songs: controller.downloadedSongs,
-                    onTap: () => controller.playDownloaded(shuffle: true),
-                  ),
-                  _QuickPickTile(
-                    title: 'Happy Mix',
-                    accent: SpotifyColors.happy,
-                    icon: Icons.wb_sunny_rounded,
-                    songs: controller.songsForCategory('Happy'),
-                    onTap: () =>
-                        controller.playCategory('Happy', shuffle: true),
-                  ),
-                  _QuickPickTile(
-                    title: 'Lonely Mix',
-                    accent: SpotifyColors.lonely,
-                    icon: Icons.nights_stay_rounded,
-                    songs: controller.songsForCategory('Lonely'),
-                    onTap: () =>
-                        controller.playCategory('Lonely', shuffle: true),
-                  ),
-                  _QuickPickTile(
-                    title: 'Enjoyment Mix',
-                    accent: SpotifyColors.enjoyment,
-                    icon: Icons.celebration_rounded,
-                    songs: controller.songsForCategory('Enjoyment'),
-                    onTap: () =>
-                        controller.playCategory('Enjoyment', shuffle: true),
-                  ),
-                  _QuickPickTile(
-                    title: 'Most Played',
-                    accent: const Color(0xFF5588B8),
-                    icon: Icons.local_fire_department_rounded,
-                    songs: topRotation,
-                    onTap: () =>
-                        controller.playSongsList(topRotation, shuffle: false),
-                  ),
+                  for (final category in kCategories)
+                    MoodTile(
+                      title: category,
+                      compact: true,
+                      onTap: () =>
+                          controller.playCategory(category, shuffle: true),
+                    ),
                 ]),
               ),
             ),
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 18, 16, 0),
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
                 child: PeacefulMusicCard(
                   animate: !controller.isBatterySaver,
                   onTap: () => Navigator.of(context).push(
@@ -186,11 +145,72 @@ class HomeScreen extends StatelessWidget {
                 ),
               ),
             ),
+
+            const SliverToBoxAdapter(child: SizedBox(height: 24)),
+            const SliverToBoxAdapter(
+              child: _SectionHeader(title: 'Quick picks'),
+            ),
+            SliverToBoxAdapter(
+              child: SizedBox(
+                height:
+                    74 +
+                    (MediaQuery.textScalerOf(context).scale(15) - 15).clamp(
+                          0,
+                          35,
+                        ) *
+                        2,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  children: [
+                    for (final pick in [
+                      (
+                        'Liked songs',
+                        Icons.favorite_rounded,
+                        SpotifyColors.enjoyment,
+                        controller.likedSongs,
+                        () => controller.playLiked(shuffle: true),
+                      ),
+                      (
+                        'Downloads',
+                        Icons.download_done_rounded,
+                        SpotifyColors.mint,
+                        controller.downloadedSongs,
+                        () => controller.playDownloaded(shuffle: true),
+                      ),
+                      (
+                        'Most played',
+                        Icons.local_fire_department_rounded,
+                        SpotifyColors.happy,
+                        topRotation,
+                        () => controller.playSongsList(
+                          topRotation,
+                          shuffle: false,
+                        ),
+                      ),
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 10),
+                        child: SizedBox(
+                          width: 182,
+                          child: _QuickPickTile(
+                            title: pick.$1,
+                            icon: pick.$2,
+                            accent: pick.$3,
+                            songs: pick.$4,
+                            onTap: pick.$5,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
             if (timePicks.isNotEmpty) ...[
               const SliverToBoxAdapter(child: SizedBox(height: 22)),
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -227,7 +247,7 @@ class HomeScreen extends StatelessWidget {
                 child: SizedBox(
                   height: shelfHeight,
                   child: ListView.separated(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
                     scrollDirection: Axis.horizontal,
                     itemCount: timePicks.length,
                     separatorBuilder: (_, _) => const SizedBox(width: 14),
@@ -252,16 +272,25 @@ class HomeScreen extends StatelessWidget {
                 ),
               ),
             ],
+            if (discoveryShelves.isNotEmpty)
+              SliverToBoxAdapter(
+                child: DiscoveryShelvesSection(
+                  shelves: discoveryShelves,
+                  onPlaySong: (song, queue) => controller.playSong(
+                    song,
+                    queue: queue,
+                    source: PlaybackSource.recommendation,
+                  ),
+                ),
+              ),
             if (recommendedLib.isNotEmpty) ...[
               const SliverToBoxAdapter(child: SizedBox(height: 22)),
-              const SliverToBoxAdapter(
-                child: _SectionHeader(title: 'Recommended For You'),
-              ),
+              const SliverToBoxAdapter(child: _SectionHeader(title: 'For you')),
               SliverToBoxAdapter(
                 child: SizedBox(
                   height: shelfHeight,
                   child: ListView.separated(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
                     scrollDirection: Axis.horizontal,
                     itemCount: recommendedLib.length,
                     separatorBuilder: (_, _) => const SizedBox(width: 14),
@@ -295,7 +324,7 @@ class HomeScreen extends StatelessWidget {
                     children: [
                       Expanded(
                         child: Text(
-                          'Discover For Your Taste',
+                          'Discover',
                           style: TextStyle(
                             color: SpotifyColors.textPrimary,
                             fontSize: 20,
@@ -314,12 +343,12 @@ class HomeScreen extends StatelessWidget {
                                 height: 16,
                                 child: CircularProgressIndicator(
                                   strokeWidth: 2,
-                                  color: SpotifyColors.orangeAccent,
+                                  color: SpotifyColors.accent,
                                 ),
                               )
                             : Icon(
                                 Icons.refresh_rounded,
-                                color: SpotifyColors.orangeAccent,
+                                color: SpotifyColors.accent,
                               ),
                         tooltip: 'Refresh Discoveries',
                       ),
@@ -332,7 +361,7 @@ class HomeScreen extends StatelessWidget {
                   child: SizedBox(
                     height: shelfHeight,
                     child: ListView.separated(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
                       scrollDirection: Axis.horizontal,
                       itemCount: discovered.length,
                       separatorBuilder: (_, _) => const SizedBox(width: 14),
@@ -399,7 +428,7 @@ class HomeScreen extends StatelessWidget {
                                     child: Icon(
                                       Icons.add_rounded,
                                       size: 18,
-                                      color: SpotifyColors.orangeAccent,
+                                      color: SpotifyColors.accent,
                                     ),
                                   ),
                                 ),
@@ -415,13 +444,13 @@ class HomeScreen extends StatelessWidget {
             if (emotionCollections.isNotEmpty) ...[
               const SliverToBoxAdapter(child: SizedBox(height: 22)),
               const SliverToBoxAdapter(
-                child: _SectionHeader(title: 'Emotions In Your Music'),
+                child: _SectionHeader(title: 'Your moods'),
               ),
               SliverToBoxAdapter(
                 child: SizedBox(
                   height: shelfHeight,
                   child: ListView.separated(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
                     scrollDirection: Axis.horizontal,
                     itemCount: emotionCollections.length,
                     separatorBuilder: (_, _) => const SizedBox(width: 14),
@@ -458,7 +487,7 @@ class HomeScreen extends StatelessWidget {
               child: SizedBox(
                 height: shelfHeight,
                 child: ListView.separated(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
                   scrollDirection: Axis.horizontal,
                   itemCount: tasteMixes.length,
                   separatorBuilder: (_, _) => const SizedBox(width: 14),
@@ -476,13 +505,13 @@ class HomeScreen extends StatelessWidget {
             if (newlyAdded.isNotEmpty) ...[
               const SliverToBoxAdapter(child: SizedBox(height: 22)),
               const SliverToBoxAdapter(
-                child: _SectionHeader(title: 'Newly Added'),
+                child: _SectionHeader(title: 'Recently added'),
               ),
               SliverToBoxAdapter(
                 child: SizedBox(
                   height: shelfHeight - 10,
                   child: ListView.separated(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
                     scrollDirection: Axis.horizontal,
                     itemCount: newlyAdded.length,
                     separatorBuilder: (_, _) => const SizedBox(width: 14),
@@ -501,13 +530,13 @@ class HomeScreen extends StatelessWidget {
             if (artistAlbums.isNotEmpty) ...[
               const SliverToBoxAdapter(child: SizedBox(height: 22)),
               const SliverToBoxAdapter(
-                child: _SectionHeader(title: 'Artist Albums For Your Taste'),
+                child: _SectionHeader(title: 'Artist mixes'),
               ),
               SliverToBoxAdapter(
                 child: SizedBox(
                   height: shelfHeight,
                   child: ListView.separated(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
                     scrollDirection: Axis.horizontal,
                     itemCount: artistAlbums.length,
                     separatorBuilder: (_, _) => const SizedBox(width: 14),
@@ -536,13 +565,13 @@ class HomeScreen extends StatelessWidget {
             if (recentlyPlayed.isNotEmpty) ...[
               const SliverToBoxAdapter(child: SizedBox(height: 22)),
               const SliverToBoxAdapter(
-                child: _SectionHeader(title: 'Recently Played'),
+                child: _SectionHeader(title: 'Recently played'),
               ),
               SliverToBoxAdapter(
                 child: SizedBox(
                   height: shelfHeight - 10,
                   child: ListView.separated(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
                     scrollDirection: Axis.horizontal,
                     itemCount: recentlyPlayed.length,
                     separatorBuilder: (_, _) => const SizedBox(width: 14),
@@ -561,13 +590,13 @@ class HomeScreen extends StatelessWidget {
             if (topRotation.isNotEmpty) ...[
               const SliverToBoxAdapter(child: SizedBox(height: 22)),
               const SliverToBoxAdapter(
-                child: _SectionHeader(title: 'Top Rotation'),
+                child: _SectionHeader(title: 'On repeat'),
               ),
               SliverToBoxAdapter(
                 child: SizedBox(
                   height: shelfHeight - 10,
                   child: ListView.separated(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
                     scrollDirection: Axis.horizontal,
                     itemCount: topRotation.length,
                     separatorBuilder: (_, _) => const SizedBox(width: 14),
@@ -613,6 +642,7 @@ class HomeScreen extends StatelessWidget {
               dimension: 52,
               child: AlbumArt(
                 url: song.imageUrl,
+                identity: song.songKey,
                 accent: moodColor(song.category),
                 decodeWidth: 128,
               ),
@@ -744,7 +774,7 @@ class _SectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
       child: Text(title, style: Theme.of(context).textTheme.titleLarge),
     );
   }
@@ -796,6 +826,20 @@ class _HomeHeader extends StatelessWidget {
   }
 
   void _openTools(BuildContext pageContext) {
+    var headerTapCount = 0;
+    void openInspector(BuildContext ctx) {
+      Navigator.pop(ctx);
+      Navigator.of(pageContext).push(
+        MaterialPageRoute<void>(
+          builder: (_) => RecommendationDebugScreen(
+            engine: controller.recommendationEngine,
+            dayPhase: controller.currentDayPhase.name,
+            currentSongKey:
+                controller.audioHandler.currentSongNotifier.value?.songKey,
+          ),
+        ),
+      );
+    }
     showModalBottomSheet<void>(
       context: pageContext,
       isScrollControlled: true,
@@ -810,9 +854,25 @@ class _HomeHeader extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'Listening settings',
-                  style: Theme.of(context).textTheme.titleLarge,
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    headerTapCount++;
+                    if (headerTapCount >= 5) {
+                      headerTapCount = 0;
+                      openInspector(sheet);
+                    }
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: Text(
+                        'Listening settings',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 12),
                 Text(
@@ -876,6 +936,15 @@ class _HomeHeader extends StatelessWidget {
                     controller.toggleBatterySaver();
                   },
                 ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.insights_rounded),
+                  title: const Text('Recommendation Inspector'),
+                  subtitle: const Text(
+                    '7-day health, live weights & why this song',
+                  ),
+                  onTap: () => openInspector(sheet),
+                ),
               ],
             ),
           ),
@@ -886,115 +955,31 @@ class _HomeHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
     return SafeArea(
       bottom: false,
-      minimum: const EdgeInsets.fromLTRB(20, 5, 20, 0),
+      minimum: const EdgeInsets.fromLTRB(20, 8, 20, 18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: Image.asset(
-                  'assets/app_icon.png',
-                  cacheWidth: 128,
-                  width: 27,
-                  height: 27,
-                ),
+              const Expanded(child: EchoWordmark()),
+              RoundAction(
+                icon: Icons.playlist_add_rounded,
+                label: 'Import a playlist',
+                onTap: () => showYouTubeImportSheet(context, controller),
               ),
               const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'EchoTube',
-                  style: text.titleSmall?.copyWith(fontWeight: FontWeight.w800),
-                ),
-              ),
-              IconButton(
-                tooltip: 'Listening settings',
-                style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
-                onPressed: () => _openTools(context),
-                icon: const Icon(Icons.tune_rounded, size: 22),
+              RoundAction(
+                icon: Icons.tune_rounded,
+                label: 'Listening settings',
+                onTap: () => _openTools(context),
               ),
             ],
           ),
-          const SizedBox(height: 6),
-          Text(greeting, style: text.headlineSmall),
-          const SizedBox(height: 5),
-          Text(
-            'What are we listening to today?',
-            style: text.bodyMedium?.copyWith(
-              color: SpotifyColors.textSecondary,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Divider(height: 1, color: SpotifyColors.divider),
+          const SizedBox(height: 10),
+          Text(greeting, style: Theme.of(context).textTheme.headlineSmall),
         ],
-      ),
-    );
-  }
-}
-
-class _ImportAction extends StatelessWidget {
-  const _ImportAction({required this.controller});
-  final AppController controller;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      child: Material(
-        color: SpotifyColors.accentSurface,
-        borderRadius: BorderRadius.circular(16),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => showYouTubeImportSheet(context, controller),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 11, 14, 11),
-            child: Row(
-              children: [
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: SpotifyColors.accentFill,
-                    borderRadius: BorderRadius.circular(11),
-                  ),
-                  child: const SizedBox.square(
-                    dimension: 42,
-                    child: Icon(
-                      Icons.playlist_add_rounded,
-                      color: SpotifyColors.onFill,
-                      size: 24,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 11),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text('Import a playlist', style: text.titleMedium),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Paste a YouTube playlist link',
-                        style: text.bodySmall?.copyWith(
-                          color: SpotifyColors.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Icon(
-                  Icons.arrow_outward_rounded,
-                  size: 19,
-                  color: SpotifyColors.orangeAccent,
-                ),
-              ],
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -1130,6 +1115,7 @@ class _TasteMixCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _ShelfTile(
     title: mix.title,
+    identity: mix.songs.length == 1 ? mix.songs.first.songKey : mix.title,
     detail: mix.subtitle,
     artwork: mix.imageUrl,
     accent: mix.accent,
@@ -1146,6 +1132,7 @@ class _SongShelfCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _ShelfTile(
     title: song.title,
+    identity: song.songKey,
     detail: song.artist,
     artwork: song.imageUrl,
     accent: moodColor(song.category),
@@ -1192,6 +1179,7 @@ class _ShelfTile extends StatelessWidget {
     required this.accent,
     required this.onTap,
     this.size = 146,
+    this.identity,
   });
 
   final String title;
@@ -1200,6 +1188,7 @@ class _ShelfTile extends StatelessWidget {
   final Color accent;
   final VoidCallback onTap;
   final double size;
+  final String? identity;
 
   @override
   Widget build(BuildContext context) {
@@ -1220,6 +1209,7 @@ class _ShelfTile extends StatelessWidget {
                   dimension: size,
                   child: AlbumArt(
                     url: artwork,
+                    identity: identity ?? title,
                     accent: accent,
                     decodeWidth: 360,
                   ),

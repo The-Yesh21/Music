@@ -91,18 +91,17 @@ class NowPlayingScreen extends StatelessWidget {
                           ? Duration.zero
                           : const Duration(milliseconds: 340),
                       decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
+                        gradient: RadialGradient(
+                          center: const Alignment(0, -.5),
+                          radius: .84,
                           colors: [
                             ambientSurface(
                               tint,
                               SpotifyColors.scaffoldBackground,
-                              strength: SpotifyColors.isDark ? .22 : .19,
+                              strength: SpotifyColors.isDark ? .42 : .28,
                             ),
                             SpotifyColors.scaffoldBackground,
                           ],
-                          stops: const [0, .83],
                         ),
                       ),
                       child: SafeArea(
@@ -112,19 +111,20 @@ class NowPlayingScreen extends StatelessWidget {
                                 bounds.maxWidth >= 580 &&
                                 bounds.maxHeight < 620;
                             final width = math.min(
-                              bounds.maxWidth - 36,
+                              bounds.maxWidth - 42,
                               wide ? 870.0 : 500.0,
                             );
                             final extent = wide
                                 ? math.min(300.0, width * .42)
                                 : math.min(
-                                    width,
-                                    (bounds.maxHeight * .43).clamp(
+                                    width - 10,
+                                    (bounds.maxHeight * .42).clamp(
                                       170.0,
                                       415.0,
                                     ),
                                   );
                             final artwork = _AlbumArtwork(
+                              key: ValueKey(liveSong.songKey),
                               song: liveSong,
                               extent: extent,
                               heroTag: artworkTag,
@@ -147,10 +147,22 @@ class NowPlayingScreen extends StatelessWidget {
                                 const SizedBox(height: 7),
                                 _PlaybackControls(controller: controller),
                                 const SizedBox(height: 11),
-                                _BottomActions(
-                                  song: liveSong,
-                                  controller: controller,
-                                  downloadProgress: progress,
+                                DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: SpotifyColors.surface,
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 4,
+                                    ),
+                                    child: _BottomActions(
+                                      song: liveSong,
+                                      controller: controller,
+                                      downloadProgress: progress,
+                                    ),
+                                  ),
                                 ),
                                 const SizedBox(height: 10),
                                 _TrackInsight(
@@ -233,7 +245,7 @@ class _TopBar extends StatelessWidget {
           child: Column(
             children: [
               Text(
-                'Playing from ${song.category}',
+                'NOW PLAYING',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -245,13 +257,13 @@ class _TopBar extends StatelessWidget {
               ),
               const SizedBox(height: 2),
               Text(
-                song.isDownloaded ? 'Offline Cached' : 'EchoTube Stream',
+                song.category,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   color: SpotifyColors.textPrimary,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
             ],
@@ -279,7 +291,7 @@ class _TopBar extends StatelessWidget {
                                 : Icons.radio_button_off,
                             size: 18,
                             color: q == quality
-                                ? SpotifyColors.spotifyGreen
+                                ? SpotifyColors.accent
                                 : SpotifyColors.textSecondary,
                           ),
                           const SizedBox(width: 10),
@@ -304,7 +316,7 @@ class _TopBar extends StatelessWidget {
                         vertical: 5,
                       ),
                       decoration: BoxDecoration(
-                        color: SpotifyColors.elevated.withValues(alpha: 0.85),
+                        color: SpotifyColors.surface,
                         borderRadius: BorderRadius.circular(16),
                         border: Border.all(color: SpotifyColors.divider),
                       ),
@@ -327,7 +339,7 @@ class _TopBar extends StatelessWidget {
             final snap = controller.sleepTimer.snapshot;
             final highlighted = snap.isCountingDown || snap.isFadingOut;
             final accentColor = highlighted
-                ? SpotifyColors.orangeAccent
+                ? SpotifyColors.accent
                 : snap.isActive
                 ? SpotifyColors.textPrimary
                 : SpotifyColors.textSecondary;
@@ -337,7 +349,7 @@ class _TopBar extends StatelessWidget {
                     ? 'Sleep Timer (${snap.shortBadge})'
                     : 'Sleep Timer',
                 color: accentColor,
-                icon: const Icon(Icons.snooze_rounded),
+                icon: const Icon(Icons.bedtime_outlined),
                 onPressed: () => showSleepTimerSheet(context, controller),
               );
             }
@@ -355,19 +367,23 @@ class _TopBar extends StatelessWidget {
                   ),
                   decoration: BoxDecoration(
                     color: highlighted
-                        ? SpotifyColors.orangeAccent.withValues(alpha: 0.16)
+                        ? SpotifyColors.accent.withValues(alpha: 0.16)
                         : SpotifyColors.elevated.withValues(alpha: 0.85),
                     borderRadius: BorderRadius.circular(16),
                     border: Border.all(
                       color: highlighted
-                          ? SpotifyColors.orangeAccent.withValues(alpha: 0.65)
+                          ? SpotifyColors.accent.withValues(alpha: 0.65)
                           : SpotifyColors.divider,
                     ),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.snooze_rounded, size: 16, color: accentColor),
+                      Icon(
+                        Icons.bedtime_outlined,
+                        size: 16,
+                        color: accentColor,
+                      ),
                       if (snap.shortBadge.isNotEmpty) ...[
                         const SizedBox(width: 4),
                         Text(
@@ -393,6 +409,7 @@ class _TopBar extends StatelessWidget {
 
 class _AlbumArtwork extends StatefulWidget {
   const _AlbumArtwork({
+    super.key,
     required this.song,
     required this.frequency,
     required this.extent,
@@ -461,17 +478,19 @@ class _AlbumArtworkState extends State<_AlbumArtwork> {
               width: extent,
               height: extent,
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(26),
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.55),
+                    color: Colors.black.withValues(
+                      alpha: SpotifyColors.isDark ? .32 : .13,
+                    ),
                     blurRadius: 28,
                     offset: const Offset(0, 14),
                   ),
                 ],
               ),
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(26),
                 child: isBackVisible
                     ? Transform(
                         alignment: Alignment.center,
@@ -488,11 +507,19 @@ class _AlbumArtworkState extends State<_AlbumArtwork> {
   }
 
   Widget _buildFrontCard() {
-    final artwork = AlbumArt(url: widget.song.imageUrl, accent: widget.accent);
+    final artwork = AlbumArt(
+      url: widget.song.imageUrl,
+      identity: widget.song.songKey,
+      accent: widget.accent,
+    );
     final plays = widget.song.playCount;
-    final badgeText = plays == 1 ? 'Played 1×' : 'Played $plays×';
+    final badgeText = plays == 0
+        ? 'Stats'
+        : plays == 1
+        ? '1 play'
+        : '$plays plays';
     final badgeColor = widget.frequency.isCapped
-        ? SpotifyColors.orangeAccent
+        ? SpotifyColors.accent
         : Colors.white;
 
     return Stack(
@@ -503,8 +530,8 @@ class _AlbumArtworkState extends State<_AlbumArtwork> {
         else
           artwork,
         Positioned(
-          top: 10,
-          right: 10,
+          bottom: 12,
+          right: 12,
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             decoration: BoxDecoration(
@@ -515,7 +542,7 @@ class _AlbumArtworkState extends State<_AlbumArtwork> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.flip_rounded, size: 13, color: badgeColor),
+                Icon(Icons.insights_rounded, size: 15, color: badgeColor),
                 const SizedBox(width: 5),
                 Text(
                   badgeText,
@@ -537,8 +564,8 @@ class _AlbumArtworkState extends State<_AlbumArtwork> {
     final song = widget.song;
     final freq = widget.frequency;
     final guardColor = freq.isCapped
-        ? SpotifyColors.orangeAccent
-        : SpotifyColors.spotifyGreen;
+        ? Theme.of(context).colorScheme.error
+        : SpotifyColors.accent;
     final usedRatio = (freq.recent24hPlays / freq.maxRepeatsPerWindow).clamp(
       0.0,
       1.0,
@@ -574,9 +601,8 @@ class _AlbumArtworkState extends State<_AlbumArtwork> {
               ],
             ),
             const SizedBox(height: 12),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(
                   '${song.playCount}',
@@ -605,8 +631,10 @@ class _AlbumArtworkState extends State<_AlbumArtwork> {
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(color: SpotifyColors.divider),
               ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 12,
+                alignment: WrapAlignment.spaceBetween,
                 children: [
                   _StatMini(
                     label: 'Full Plays',
@@ -628,11 +656,13 @@ class _AlbumArtworkState extends State<_AlbumArtwork> {
               ),
             ),
             const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 10,
+              runSpacing: 6,
               children: [
                 Text(
-                  'Repeat Guard (Max 2)',
+                  'Repeat guard',
                   style: TextStyle(
                     color: SpotifyColors.textPrimary,
                     fontSize: 12.5,
@@ -736,8 +766,10 @@ class _TrackHeader extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: SpotifyColors.textPrimary,
-                      fontSize: 22,
-                      fontWeight: FontWeight.w700,
+                      fontSize: 27,
+                      height: 1.12,
+                      letterSpacing: -.7,
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
                   const SizedBox(height: 4),
@@ -759,7 +791,7 @@ class _TrackHeader extends StatelessWidget {
               icon: Icon(
                 song.isLiked ? Icons.favorite : Icons.favorite_border,
                 color: song.isLiked
-                    ? SpotifyColors.spotifyGreen
+                    ? SpotifyColors.accent
                     : SpotifyColors.textPrimary,
                 size: 28,
               ),
@@ -781,7 +813,8 @@ class _TrackInsight extends StatelessWidget {
   Widget build(BuildContext context) {
     final insight = controller.insightFor(song);
     return ExpansionTile(
-      tilePadding: EdgeInsets.zero,
+      tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+      leading: Icon(Icons.auto_graph_rounded, color: SpotifyColors.accent),
       childrenPadding: const EdgeInsets.only(bottom: 12),
       title: Text(
         'Track insight',
@@ -967,7 +1000,7 @@ class _PlaybackControls extends StatelessWidget {
               icon: Icon(
                 Icons.shuffle_rounded,
                 color: isShuffle
-                    ? SpotifyColors.spotifyGreen
+                    ? SpotifyColors.accent
                     : SpotifyColors.textSecondary,
                 size: 24,
               ),
@@ -993,11 +1026,18 @@ class _PlaybackControls extends StatelessWidget {
               builder: (context, snap) {
                 final isPlaying = snap.data ?? false;
                 return Container(
-                  width: 66,
-                  height: 66,
+                  width: 72,
+                  height: 72,
                   decoration: BoxDecoration(
                     color: SpotifyColors.accentFill,
                     shape: BoxShape.circle,
+                    boxShadow: [
+                      BoxShadow(
+                        color: SpotifyColors.accent.withValues(alpha: .15),
+                        blurRadius: 20,
+                        offset: const Offset(0, 5),
+                      ),
+                    ],
                   ),
                   child: isResolving
                       ? const Padding(
@@ -1052,7 +1092,7 @@ class _PlaybackControls extends StatelessWidget {
               icon: Icon(
                 Icons.all_inclusive_rounded,
                 color: isAutoplay
-                    ? SpotifyColors.spotifyGreen
+                    ? SpotifyColors.accent
                     : SpotifyColors.textSecondary,
                 size: 24,
               ),
@@ -1078,9 +1118,18 @@ class _BottomActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
+    return IconButtonTheme(
+      data: IconButtonThemeData(
+        style: IconButton.styleFrom(
+          visualDensity: VisualDensity.compact,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          padding: const EdgeInsets.all(6),
+          minimumSize: const Size(36, 36),
+        ),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
         if (downloadProgress != null)
           SizedBox(
             width: 44,
@@ -1092,7 +1141,7 @@ class _BottomActions extends StatelessWidget {
                 child: CircularProgressIndicator(
                   value: downloadProgress! > 0 ? downloadProgress : null,
                   strokeWidth: 2.5,
-                  color: SpotifyColors.spotifyGreen,
+                  color: SpotifyColors.accent,
                 ),
               ),
             ),
@@ -1111,7 +1160,7 @@ class _BottomActions extends StatelessWidget {
                   ? Icons.download_done_rounded
                   : Icons.download_for_offline_outlined,
               color: song.isDownloaded
-                  ? SpotifyColors.spotifyGreen
+                  ? SpotifyColors.accent
                   : SpotifyColors.textSecondary,
             ),
             tooltip: song.isDownloaded ? 'Remove offline download' : 'Download',
@@ -1123,6 +1172,25 @@ class _BottomActions extends StatelessWidget {
             color: SpotifyColors.textSecondary,
           ),
           tooltip: 'Queue',
+        ),
+        IconButton(
+          onPressed: () async {
+            final messenger = ScaffoldMessenger.of(context);
+            await controller.handleNotFeelingThis(song);
+            if (!messenger.mounted) return;
+            messenger
+              ..hideCurrentSnackBar()
+              ..showSnackBar(
+                const SnackBar(
+                  content: Text('Got it — tuning your next tracks'),
+                ),
+              );
+          },
+          icon: Icon(
+            Icons.thumb_down_off_alt_rounded,
+            color: SpotifyColors.textSecondary,
+          ),
+          tooltip: 'Not feeling this',
         ),
         IconButton(
           onPressed: () async {
@@ -1155,7 +1223,7 @@ class _BottomActions extends StatelessWidget {
               tooltip: 'Equalizer · ${preset.shortLabel}',
               onPressed: () => showEqPresetSheet(context, controller),
               color: active
-                  ? SpotifyColors.orangeAccent
+                  ? SpotifyColors.accent
                   : SpotifyColors.textSecondary,
               icon: const Icon(Icons.tune_rounded),
             );
@@ -1166,12 +1234,13 @@ class _BottomActions extends StatelessWidget {
           icon: Icon(
             Icons.battery_saver_rounded,
             color: controller.isBatterySaver
-                ? SpotifyColors.spotifyGreen
+                ? SpotifyColors.accent
                 : SpotifyColors.textSecondary,
           ),
           tooltip: 'OLED Battery Saver',
         ),
       ],
+      ),
     );
   }
 
@@ -1206,24 +1275,30 @@ class _BottomActions extends StatelessWidget {
                     ),
                     Padding(
                       padding: const EdgeInsets.all(16),
-                      child: Row(
-                        children: [
-                          const Text(
-                            'Up Next',
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w700,
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            const Text(
+                              'Up Next',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
-                          ),
-                          const Spacer(),
-                          Text(
-                            '${queue.length} tracks',
-                            style: TextStyle(
-                              color: SpotifyColors.textSecondary,
-                              fontSize: 13,
+                            Text(
+                              '${queue.length} tracks',
+                              style: TextStyle(
+                                color: SpotifyColors.textSecondary,
+                                fontSize: 13,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                     Expanded(
@@ -1243,21 +1318,31 @@ class _BottomActions extends StatelessWidget {
                                 final item = queue[index];
                                 final isCurrent = item.songKey == currentKey;
                                 return ListTile(
-                                  leading: Icon(
-                                    isCurrent
-                                        ? Icons.graphic_eq_rounded
-                                        : Icons.music_note_rounded,
-                                    color: isCurrent
-                                        ? SpotifyColors.spotifyGreen
-                                        : SpotifyColors.textSecondary,
+                                  leading: ClipRRect(
+                                    borderRadius: BorderRadius.circular(12),
+                                    child: SizedBox.square(
+                                      dimension: 48,
+                                      child: AlbumArt(
+                                        url: item.imageUrl,
+                                        identity: item.songKey,
+                                        accent: moodColor(item.category),
+                                        decodeWidth: 144,
+                                      ),
+                                    ),
                                   ),
+                                  trailing: isCurrent
+                                      ? Icon(
+                                          Icons.graphic_eq_rounded,
+                                          color: SpotifyColors.accent,
+                                        )
+                                      : null,
                                   title: Text(
                                     item.title,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       color: isCurrent
-                                          ? SpotifyColors.spotifyGreen
+                                          ? SpotifyColors.accent
                                           : SpotifyColors.textPrimary,
                                       fontWeight: isCurrent
                                           ? FontWeight.w700

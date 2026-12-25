@@ -19,11 +19,10 @@ class RecommendationEngine {
     required this.db,
     RecommendationConfig config = RecommendationConfig.defaults,
     SessionTracker? sessionTracker,
-    AudioFeatureProvider audioFeatureProvider = const NoOpAudioFeatureProvider(),
+    this.audioFeatureProvider = const NoOpAudioFeatureProvider(),
     int Function()? clockMs,
     math.Random? random,
   })  : _config = config,
-        _audioFeatureProvider = audioFeatureProvider,
         _signalScorer = SignalScorer(config: config),
         _vectorEngine = VectorEngine(
           config: config,
@@ -36,7 +35,7 @@ class RecommendationEngine {
         _random = random ?? math.Random();
 
   final DatabaseHelper db;
-  final AudioFeatureProvider _audioFeatureProvider;
+  final AudioFeatureProvider audioFeatureProvider;
   final RecommendationAnalytics _analytics;
   final SessionTracker sessionTracker;
   final int Function() _clockMs;
@@ -74,7 +73,7 @@ class RecommendationEngine {
     _signalScorer = SignalScorer(config: next);
     _vectorEngine = VectorEngine(
       config: next,
-      audioFeatureProvider: _audioFeatureProvider,
+      audioFeatureProvider: audioFeatureProvider,
     );
     _shelfService = DiscoveryShelfService(config: next);
     if (vectorsNeedRebuild) {
@@ -265,7 +264,7 @@ class RecommendationEngine {
         active,
         artistWeightScale: _config.artistInferredWeightScale,
         categoryWeightScale: _config.categoryInferredWeightScale,
-        audioFeatureProvider: _audioFeatureProvider,
+        audioFeatureProvider: audioFeatureProvider,
       );
       _cachedSongs = active;
       _cachedEnricher = enricher;
@@ -407,7 +406,7 @@ class RecommendationEngine {
       active,
       artistWeightScale: _config.artistInferredWeightScale,
       categoryWeightScale: _config.categoryInferredWeightScale,
-      audioFeatureProvider: _audioFeatureProvider,
+      audioFeatureProvider: audioFeatureProvider,
     );
     final vectors = _vectorEngine.buildCatalogVectors(
       active,
@@ -561,7 +560,7 @@ class RecommendationEngine {
       active,
       artistWeightScale: _config.artistInferredWeightScale,
       categoryWeightScale: _config.categoryInferredWeightScale,
-      audioFeatureProvider: _audioFeatureProvider,
+      audioFeatureProvider: audioFeatureProvider,
     );
     final vectors = _vectorEngine.buildCatalogVectors(
       active,
@@ -870,7 +869,22 @@ class RecommendationEngine {
                 ? _config.recentArtistPenalty
                 : 0.0);
 
-        final totalPenalty = oneMinusLambda * maxSim + artistPenalty;
+        final prevEnergy =
+            audioFeatureProvider.featuresFor(selected.last.song.songKey)?.energy;
+        final candEnergy =
+            audioFeatureProvider.featuresFor(candidate.song.songKey)?.energy;
+        final energyPenalty =
+            (prevEnergy != null && candEnergy != null)
+                ? (() {
+                    final jump = (candEnergy - prevEnergy).abs();
+                    return jump > 0.45
+                        ? (jump - 0.45) * _config.energyJumpPenaltyWeight
+                        : 0.0;
+                  })()
+                : 0.0;
+
+        final totalPenalty =
+            oneMinusLambda * maxSim + artistPenalty + energyPenalty;
         final mmrScore = lambda * candidate.finalScore - totalPenalty;
 
         if (mmrScore > bestMmr) {

@@ -75,21 +75,62 @@ class VectorEngine {
 
     final audio = audioFeatureProvider.featuresFor(song.songKey);
     if (audio != null) {
-      if (audio.energy != null && audio.energy!.isFinite) {
-        final bucket = audio.energy! >= 0.66
-            ? 'high'
-            : (audio.energy! >= 0.33 ? 'mid' : 'low');
-        addFeature('energy:$bucket', 0.45);
-      }
-      if (audio.bpm != null && audio.bpm! > 0 && audio.bpm!.isFinite) {
-        final bucket = audio.bpm! >= 120
-            ? 'fast'
-            : (audio.bpm! >= 90 ? 'medium' : 'slow');
-        addFeature('tempo:$bucket', 0.35);
-      }
+      encodeAudioFeaturesInto(features, audio);
     }
 
     return features;
+  }
+
+  /// Encodes continuous BPM, Energy, and Brightness values using overlapping
+  /// triangular basis functions so sparse cosine similarity stays smooth
+  /// across tempo and energy boundaries.
+  static void encodeAudioFeaturesInto(
+    Map<String, double> target,
+    LocalAudioFeatures audio,
+  ) {
+    // BPM triangular basis: [70, 95, 120, 145, 170] (step 25)
+    if (audio.bpm != null &&
+        audio.bpm!.isFinite &&
+        audio.bpmConfidence >= 0.20) {
+      const anchors = [70.0, 95.0, 120.0, 145.0, 170.0];
+      const step = 25.0;
+      final clamped = audio.bpm!.clamp(70.0, 170.0);
+      final base = 0.95 * audio.bpmConfidence.clamp(0.4, 1.0);
+      for (final anchor in anchors) {
+        final w = math.max(0.0, 1.0 - (clamped - anchor).abs() / step);
+        if (w > 0.01) {
+          target['audio_bpm:${anchor.round()}'] = base * w;
+        }
+      }
+    }
+
+    // Energy triangular basis: [0.15, 0.40, 0.65, 0.90] (step 0.25)
+    if (audio.energy != null && audio.energy!.isFinite) {
+      const anchors = [0.15, 0.40, 0.65, 0.90];
+      const step = 0.25;
+      final clamped = audio.energy!.clamp(0.0, 1.0);
+      const base = 1.15;
+      for (final anchor in anchors) {
+        final w = math.max(0.0, 1.0 - (clamped - anchor).abs() / step);
+        if (w > 0.01) {
+          target['audio_energy:${(anchor * 100).round()}'] = base * w;
+        }
+      }
+    }
+
+    // Brightness triangular basis: [0.20, 0.50, 0.80] (step 0.30)
+    if (audio.brightness != null && audio.brightness!.isFinite) {
+      const anchors = [0.20, 0.50, 0.80];
+      const step = 0.30;
+      final clamped = audio.brightness!.clamp(0.0, 1.0);
+      const base = 0.55;
+      for (final anchor in anchors) {
+        final w = math.max(0.0, 1.0 - (clamped - anchor).abs() / step);
+        if (w > 0.01) {
+          target['audio_bright:${(anchor * 100).round()}'] = base * w;
+        }
+      }
+    }
   }
 
   /// Builds L2-normalized sparse vectors for the full catalog using mild IDF

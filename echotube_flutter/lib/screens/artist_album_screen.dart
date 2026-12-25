@@ -1,4 +1,3 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 import '../models/song.dart';
@@ -209,60 +208,52 @@ class _ArtistAlbumScreenState extends State<ArtistAlbumScreen> {
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(20, 10, 20, 8),
                 sliver: SliverToBoxAdapter(
-                  child: ArtworkTint(
-                    url: coverUrl,
-                    fallback: widget.accent,
-                    builder: (context, color) => AnimatedContainer(
-                      duration: MediaQuery.disableAnimationsOf(context)
-                          ? Duration.zero
-                          : const Duration(milliseconds: 280),
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: ambientSurface(
-                          color,
-                          SpotifyColors.surface,
-                          strength: .17,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(24),
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: AlbumArt(
+                            url: coverUrl,
+                            identity: widget.artistName,
+                            accent: widget.accent,
+                          ),
                         ),
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      child: Row(
-                        children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(12),
-                            child: SizedBox.square(
-                              dimension: MediaQuery.sizeOf(context).width < 380
-                                  ? 72
-                                  : 106,
-                              child: AlbumArt(
-                                url: coverUrl,
-                                accent: widget.accent,
-                                decodeWidth: 320,
+                        const Positioned.fill(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [Colors.transparent, Color(0xF00B0E17)],
                               ),
                             ),
                           ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 128, 20, 20),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              SizedBox(
+                                width: double.infinity,
+                                child: Text(
                                   widget.artistName,
-                                  maxLines: 3,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.titleLarge,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .headlineSmall
+                                      ?.copyWith(color: Colors.white),
                                 ),
-                                const SizedBox(height: 5),
-                                Text(
-                                  '${fullQueue.length} ${fullQueue.length == 1 ? 'track' : 'tracks'}',
-                                  style: TextStyle(
-                                    color: SpotifyColors.textSecondary,
-                                  ),
-                                ),
-                              ],
-                            ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                '${fullQueue.length} ${fullQueue.length == 1 ? 'track' : 'tracks'}',
+                                style: const TextStyle(color: Colors.white),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -337,7 +328,6 @@ class _ArtistAlbumScreenState extends State<ArtistAlbumScreen> {
                     final song = liveLocalSongs[index];
                     return _LibraryArtistTile(
                       song: song,
-                      accent: widget.accent,
                       onTap: () =>
                           widget.controller.playSong(song, queue: fullQueue),
                       onToggleLike: () => widget.controller.toggleLike(song),
@@ -392,16 +382,12 @@ class _ArtistAlbumScreenState extends State<ArtistAlbumScreen> {
                         child: SizedBox(
                           width: 48,
                           height: 48,
-                          child:
-                              (track.imageUrl != null &&
-                                  track.imageUrl!.isNotEmpty)
-                              ? CachedNetworkImage(
-                                  imageUrl: track.imageUrl!,
-                                  fit: BoxFit.cover,
-                                  errorWidget: (_, _, _) =>
-                                      _artistFallback(widget.accent),
-                                )
-                              : _artistFallback(widget.accent),
+                          child: AlbumArt(
+                            url: song.imageUrl,
+                            identity: song.songKey,
+                            accent: moodColor(song.category),
+                            decodeWidth: 144,
+                          ),
                         ),
                       ),
                       title: Text(
@@ -441,43 +427,21 @@ class _ArtistAlbumScreenState extends State<ArtistAlbumScreen> {
       },
     );
   }
-
-  Widget _artistFallback(Color accent) {
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [accent.withValues(alpha: 0.7), SpotifyColors.elevated],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-      ),
-      child: Center(
-        child: Icon(
-          Icons.album_rounded,
-          color: SpotifyColors.textPrimary.withValues(alpha: 0.85),
-          size: 38,
-        ),
-      ),
-    );
-  }
 }
 
 class _LibraryArtistTile extends StatelessWidget {
   const _LibraryArtistTile({
     required this.song,
-    required this.accent,
     required this.onTap,
     required this.onToggleLike,
   });
 
   final Song song;
-  final Color accent;
   final VoidCallback onTap;
   final VoidCallback onToggleLike;
 
   @override
   Widget build(BuildContext context) {
-    final url = song.imageUrl?.trim() ?? '';
     return ListTile(
       onTap: onTap,
       leading: ClipRRect(
@@ -485,13 +449,12 @@ class _LibraryArtistTile extends StatelessWidget {
         child: SizedBox(
           width: 48,
           height: 48,
-          child: url.isNotEmpty
-              ? CachedNetworkImage(
-                  imageUrl: url,
-                  fit: BoxFit.cover,
-                  errorWidget: (_, _, _) => _fallback(),
-                )
-              : _fallback(),
+          child: AlbumArt(
+            url: song.imageUrl,
+            identity: song.songKey,
+            accent: moodColor(song.category),
+            decodeWidth: 144,
+          ),
         ),
       ),
       title: Text(
@@ -518,13 +481,6 @@ class _LibraryArtistTile extends StatelessWidget {
               : SpotifyColors.textSecondary,
         ),
       ),
-    );
-  }
-
-  Widget _fallback() {
-    return Container(
-      color: accent.withValues(alpha: 0.25),
-      child: Icon(Icons.music_note_rounded, color: accent),
     );
   }
 }

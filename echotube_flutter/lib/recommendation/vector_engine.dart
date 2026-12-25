@@ -1,19 +1,23 @@
 import 'dart:math' as math;
 
 import '../models/song.dart';
+import 'metadata_enricher.dart';
 import 'models/recommendation_models.dart';
 import 'recommendation_config.dart';
 
 /// Builds L2-normalized sparse metadata vectors for songs, computes `uLong`
 /// and `uSession` taste vectors, and performs fast cosine similarity.
 class VectorEngine {
-  VectorEngine({this.config = RecommendationConfig.defaults});
+  VectorEngine({
+    this.config = RecommendationConfig.defaults,
+    this.audioFeatureProvider = const NoOpAudioFeatureProvider(),
+  });
 
   final RecommendationConfig config;
+  final AudioFeatureProvider audioFeatureProvider;
 
   static final RegExp _artistSplit =
       RegExp(r',|&|\bfeat\.?\b|\bft\.?\b|/|;', caseSensitive: false);
-  static final RegExp _tagSplit = RegExp(r',|/|\|');
 
   /// Extracts raw artist tokens normalized to lowercase.
   static List<String> extractArtistTokens(String? raw) {
@@ -33,7 +37,10 @@ class VectorEngine {
   }
 
   /// Builds weighted raw feature map before IDF smoothing & L2 normalization.
-  Map<String, double> _rawFeaturesForSong(Song song) {
+  Map<String, double> _rawFeaturesForSong(
+    Song song,
+    EnrichedSongMetadata enriched,
+  ) {
     final features = <String, double>{};
 
     void addFeature(String key, double weight) {
@@ -47,12 +54,18 @@ class VectorEngine {
       addFeature('artist:$artist', config.artistFeatureWeight);
     }
 
-    for (final mood in _splitTags(song.mood)) {
-      addFeature('mood:$mood', config.moodFeatureWeight);
+    for (final mood in enriched.moods) {
+      addFeature(
+        'mood:${mood.value}',
+        config.moodFeatureWeight * mood.weightScale,
+      );
     }
 
-    for (final genre in _splitTags(song.genre)) {
-      addFeature('genre:$genre', config.genreFeatureWeight);
+    for (final genre in enriched.genres) {
+      addFeature(
+        'genre:${genre.value}',
+        config.genreFeatureWeight * genre.weightScale,
+      );
     }
 
     final category = song.category.trim().toLowerCase();
@@ -60,28 +73,46 @@ class VectorEngine {
       addFeature('cat:$category', config.categoryFeatureWeight);
     }
 
+    final audio = audioFeatureProvider.featuresFor(song.songKey);
+    if (audio != null) {
+      if (audio.energy != null && audio.energy!.isFinite) {
+        final bucket = audio.energy! >= 0.66
+            ? 'high'
+            : (audio.energy! >= 0.33 ? 'mid' : 'low');
+        addFeature('energy:$bucket', 0.45);
+      }
+      if (audio.bpm != null && audio.bpm! > 0 && audio.bpm!.isFinite) {
+        final bucket = audio.bpm! >= 120
+            ? 'fast'
+            : (audio.bpm! >= 90 ? 'medium' : 'slow');
+        addFeature('tempo:$bucket', 0.35);
+      }
+    }
+
     return features;
   }
 
-  List<String> _splitTags(String? raw) {
-    if (raw == null || raw.trim().isEmpty) return const [];
-    final out = <String>[];
-    for (final part in raw.split(_tagSplit)) {
-      final t = part.trim().toLowerCase();
-      if (t.isNotEmpty) out.add(t);
-    }
-    return out;
-  }
-
   /// Builds L2-normalized sparse vectors for the full catalog using mild IDF
-  /// smoothing (`1.0 + ln((N + 1) / (df + 1)) * 0.25`).
-  Map<String, SparseVector> buildCatalogVectors(List<Song> songs) {
+  /// smoothing (`1.0 + ln((N + 1) / (df + 1)) * 0.25`) and non-destructive
+  /// metadata fallback enrichment.
+  Map<String, SparseVector> buildCatalogVectors(
+    List<Song> songs, {
+    MetadataEnricher? enricher,
+  }) {
     if (songs.isEmpty) return const {};
+    final resolvedEnricher = enricher ??
+        MetadataEnricher.fromCatalog(
+          songs,
+          artistWeightScale: config.artistInferredWeightScale,
+          categoryWeightScale: config.categoryInferredWeightScale,
+          audioFeatureProvider: audioFeatureProvider,
+        );
     final rawBySong = <String, Map<String, double>>{};
     final docFreq = <String, int>{};
 
     for (final song in songs) {
-      final raw = _rawFeaturesForSong(song);
+      final enriched = resolvedEnricher.resolve(song);
+      final raw = _rawFeaturesForSong(song, enriched);
       rawBySong[song.songKey] = raw;
       for (final token in raw.keys) {
         docFreq[token] = (docFreq[token] ?? 0) + 1;
@@ -137,10 +168,12 @@ class VectorEngine {
       if (vec == null || vec.isEmpty) continue;
       final recency = weights[i];
       if (interaction.wasHardSkip) {
+        final penalty =
+            interaction.penaltyWeight ?? config.sessionHardSkipPenaltyWeight;
         SparseVector.addScaledInto(
           acc,
           vec,
-          -config.sessionHardSkipPenaltyWeight * recency,
+          -penalty * recency,
         );
       } else if (interaction.signalScore > 0) {
         SparseVector.addScaledInto(

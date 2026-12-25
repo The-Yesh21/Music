@@ -47,6 +47,11 @@ class EchoTubeAudioHandler extends BaseAudioHandler
   bool _telemetryFlushedForCurrentSong = false;
   List<Song> Function()? recommendedQueue;
   List<Song> Function(List<Song> candidates, Song? current)? rankUpcoming;
+  Future<ListeningContextEvent> Function(
+    ListeningContextEvent event, {
+    required bool isEarlySkip,
+    required bool isFullPlay,
+  })? onRecordListenOutcome;
   ListeningContextEvent? latestListeningEvent;
   PlaybackSource _queueSource = PlaybackSource.library;
   PlaybackSource _playbackSource = PlaybackSource.library;
@@ -596,15 +601,23 @@ class EchoTubeAudioHandler extends BaseAudioHandler
       playedAt: now.millisecondsSinceEpoch,
     );
     latestListeningEvent = event;
+    final recorder = onRecordListenOutcome;
     unawaited(
-      db
-          .recordListenOutcome(
-            current.songKey,
-            listenedMs: listenedMs,
-            isEarlySkip: isEarlySkip,
-            isFullPlay: isFullPlay,
-            event: event,
-          )
+      (recorder != null
+              ? recorder(
+                  event,
+                  isEarlySkip: isEarlySkip,
+                  isFullPlay: isFullPlay,
+                ).then((enriched) {
+                  latestListeningEvent = enriched;
+                })
+              : db.recordListenOutcome(
+                  current.songKey,
+                  listenedMs: listenedMs,
+                  isEarlySkip: isEarlySkip,
+                  isFullPlay: isFullPlay,
+                  event: event,
+                ))
           .then((_) {
             historyRevision.value++;
           }),

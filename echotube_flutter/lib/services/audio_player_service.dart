@@ -52,6 +52,12 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     required bool isEarlySkip,
     required bool isFullPlay,
   })? onRecordListenOutcome;
+  Future<List<Song>> Function(
+    int remainingQueueLength,
+    String? lastQueuedKey,
+    Set<String> currentQueueKeys,
+  )? onAutoplayRefillNeeded;
+  bool _isRefillingAutoplay = false;
   ListeningContextEvent? latestListeningEvent;
   PlaybackSource _queueSource = PlaybackSource.library;
   PlaybackSource _playbackSource = PlaybackSource.library;
@@ -461,6 +467,7 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     if (!fromAutoplay) {
       final nextIndex = (_currentIndex + 1) % q.length;
       await _loadAndPlayAtIndex(nextIndex);
+      maybeRefillAutoplay();
       return;
     }
 
@@ -499,6 +506,7 @@ class EchoTubeAudioHandler extends BaseAudioHandler
       return;
     }
     await _loadAndPlayAtIndex(nextIndex, automatic: true);
+    maybeRefillAutoplay();
   }
 
   @override
@@ -629,6 +637,66 @@ class EchoTubeAudioHandler extends BaseAudioHandler
       fullPlayCount: current.fullPlayCount + (isFullPlay ? 1 : 0),
     );
     _updateSongInQueue(updated);
+  }
+
+  /// Appends new tracks seamlessly to the tail of the active queue without
+  /// interrupting the currently playing track.
+  void appendToQueue(List<Song> additions) {
+    if (additions.isEmpty) return;
+    final current = queueNotifier.value;
+    final existingKeys = current.map((s) => s.songKey).toSet();
+    final unique = additions
+        .where((s) => !existingKeys.contains(s.songKey))
+        .toList();
+    if (unique.isEmpty) return;
+    _originalQueue = List.unmodifiable([..._originalQueue, ...unique]);
+    _setQueue([...current, ...unique]);
+    _broadcastPlaybackState();
+  }
+
+  /// Replaces the upcoming queue tail after the current track (used after a
+  /// live "Not Feeling This" vibe pivot).
+  void replaceUpcomingQueue(List<Song> nextTracks) {
+    final current = queueNotifier.value;
+    final keepHead =
+        _currentIndex >= 0 && _currentIndex < current.length
+            ? current.take(_currentIndex + 1).toList()
+            : <Song>[];
+    final headKeys = keepHead.map((s) => s.songKey).toSet();
+    final tail = nextTracks
+        .where((s) => !headKeys.contains(s.songKey))
+        .toList();
+    final combined = [...keepHead, ...tail];
+    _originalQueue = List.unmodifiable(combined);
+    _setQueue(combined);
+    _broadcastPlaybackState();
+  }
+
+  /// Triggers an async autoplay refill when autoplay is enabled and `<= 2`
+  /// tracks remain ahead of the active item.
+  void maybeRefillAutoplay() {
+    final refill = onAutoplayRefillNeeded;
+    if (refill == null || !isAutoplayNotifier.value || _isRefillingAutoplay) {
+      return;
+    }
+    final q = queueNotifier.value;
+    if (_currentIndex < 0 || q.isEmpty) return;
+    final remaining = (q.length - 1) - _currentIndex;
+    if (remaining > 2) return;
+
+    _isRefillingAutoplay = true;
+    final lastKey = q.last.songKey;
+    final keys = q.map((s) => s.songKey).toSet();
+    unawaited(
+      refill(remaining, lastKey, keys)
+          .then((more) {
+            if (more.isNotEmpty) appendToQueue(more);
+          })
+          .catchError((_) {})
+          .whenComplete(() {
+            _isRefillingAutoplay = false;
+          }),
+    );
   }
 
   void refreshAdaptiveQueue() {

@@ -6,6 +6,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../models/song.dart';
 import '../models/song_identity.dart';
+import '../recommendation/models/audio_feature_models.dart';
 
 enum PlaybackSource { legacy, library, search, recommendation, peaceful }
 
@@ -13,6 +14,7 @@ enum PlaybackEndReason {
   legacy,
   completed,
   skipped,
+  notFeelingThis,
   replaced,
   stopped,
   sleepTimer,
@@ -106,10 +108,11 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._init();
 
   static const String _dbName = 'echotube.db';
-  static const int _dbVersion = 6;
+  static const int _dbVersion = 7;
   static const String songsTable = 'songs';
   static const String playEventsTable = 'play_events';
   static const String songTransitionsTable = 'song_transitions';
+  static const String songAudioFeaturesTable = 'song_audio_features';
 
   Database? _database;
 
@@ -188,6 +191,30 @@ class DatabaseHelper {
       }
       await _createSongTransitionsSchema(db);
     }
+    if (oldVersion < 7) {
+      await db.transaction((txn) async {
+        await _createAudioFeaturesSchema(txn);
+      });
+    }
+  }
+
+  static Future<void> _createAudioFeaturesSchema(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $songAudioFeaturesTable (
+        song_key TEXT PRIMARY KEY,
+        bpm REAL,
+        bpm_confidence REAL NOT NULL DEFAULT 0.0,
+        energy REAL,
+        brightness REAL,
+        file_mtime_ms INTEGER,
+        status TEXT NOT NULL DEFAULT 'pending',
+        error_reason TEXT,
+        analyzed_at INTEGER NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_audio_features_status ON $songAudioFeaturesTable (status)',
+    );
   }
 
   static Future<void> _createSongTransitionsSchema(Database db) async {
@@ -273,6 +300,7 @@ class DatabaseHelper {
     );
     await _createContextEventsSchema(db);
     await _createSongTransitionsSchema(db);
+    await _createAudioFeaturesSchema(db);
   }
 
   /// Returns all active (non-removed) songs from SQLite.
@@ -654,6 +682,88 @@ class DatabaseHelper {
       }
     }
     return result;
+  }
+
+  /// Returns all completed (`status = 'done'`) audio feature rows.
+  Future<List<SongAudioFeature>> getAllCompletedAudioFeatures() async {
+    final db = await database;
+    final rows = await db.query(
+      songAudioFeaturesTable,
+      where: "status = 'done'",
+    );
+    return rows.map(SongAudioFeature.fromDbMap).toList();
+  }
+
+  /// Returns active downloaded songs that have no feature row yet or are still
+  /// marked `pending`, prioritizing liked and recently played tracks first.
+  Future<List<Song>> getSongsNeedingAudioAnalysis({int limit = 25}) async {
+    if (limit <= 0) return const [];
+    final db = await database;
+    final rows = await db.rawQuery(
+      '''
+      SELECT s.*
+      FROM $songsTable s
+      LEFT JOIN $songAudioFeaturesTable f ON s.song_key = f.song_key
+      WHERE s.is_removed = 0
+        AND s.local_audio_path IS NOT NULL
+        AND s.local_audio_path != ''
+        AND (f.song_key IS NULL OR f.status = 'pending')
+      ORDER BY s.is_liked DESC, COALESCE(s.last_played_at, 0) DESC, s.created_at DESC
+      LIMIT ?
+      ''',
+      [limit],
+    );
+    return rows.map(Song.fromDbMap).toList();
+  }
+
+  /// Upserts a song's extracted DSP audio features row.
+  Future<void> upsertSongAudioFeature(SongAudioFeature feature) async {
+    final db = await database;
+    await db.insert(
+      songAudioFeaturesTable,
+      feature.toDbMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  /// Resets all `failed` audio feature rows back to `pending` for retry.
+  Future<void> resetFailedAudioFeatures() async {
+    final db = await database;
+    await db.update(
+      songAudioFeaturesTable,
+      {'status': 'pending', 'error_reason': null},
+      where: "status = 'failed'",
+    );
+  }
+
+  /// Returns counts of active local songs across `done`, `pending`, and `failed`.
+  Future<AudioAnalysisStats> getAudioAnalysisStats() async {
+    final db = await database;
+    final rows = await db.rawQuery(
+      '''
+      SELECT
+        COUNT(*) AS total_local,
+        SUM(CASE WHEN f.status = 'done' THEN 1 ELSE 0 END) AS done_cnt,
+        SUM(CASE WHEN f.status = 'failed' THEN 1 ELSE 0 END) AS failed_cnt
+      FROM $songsTable s
+      LEFT JOIN $songAudioFeaturesTable f ON s.song_key = f.song_key
+      WHERE s.is_removed = 0
+        AND s.local_audio_path IS NOT NULL
+        AND s.local_audio_path != ''
+      ''',
+    );
+    if (rows.isEmpty) return AudioAnalysisStats.empty;
+    final row = rows.first;
+    final total = (row['total_local'] as num?)?.toInt() ?? 0;
+    final done = (row['done_cnt'] as num?)?.toInt() ?? 0;
+    final failed = (row['failed_cnt'] as num?)?.toInt() ?? 0;
+    final pending = (total - done - failed).clamp(0, total);
+    return AudioAnalysisStats(
+      totalLocalSongs: total,
+      doneCount: done,
+      pendingCount: pending,
+      failedCount: failed,
+    );
   }
 
   Future<List<ListeningContextEvent>> getRecentContextEvents({

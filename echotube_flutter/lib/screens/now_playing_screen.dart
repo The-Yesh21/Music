@@ -1118,9 +1118,18 @@ class _BottomActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
+    return IconButtonTheme(
+      data: IconButtonThemeData(
+        style: IconButton.styleFrom(
+          visualDensity: VisualDensity.compact,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          padding: const EdgeInsets.all(6),
+          minimumSize: const Size(36, 36),
+        ),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
         if (downloadProgress != null)
           SizedBox(
             width: 44,
@@ -1163,6 +1172,25 @@ class _BottomActions extends StatelessWidget {
             color: SpotifyColors.textSecondary,
           ),
           tooltip: 'Queue',
+        ),
+        IconButton(
+          onPressed: () async {
+            final messenger = ScaffoldMessenger.of(context);
+            await controller.handleNotFeelingThis(song);
+            if (!messenger.mounted) return;
+            messenger
+              ..hideCurrentSnackBar()
+              ..showSnackBar(
+                const SnackBar(
+                  content: Text('Got it — tuning your next tracks'),
+                ),
+              );
+          },
+          icon: Icon(
+            Icons.thumb_down_off_alt_rounded,
+            color: SpotifyColors.textSecondary,
+          ),
+          tooltip: 'Not feeling this',
         ),
         IconButton(
           onPressed: () async {
@@ -1212,6 +1240,7 @@ class _BottomActions extends StatelessWidget {
           tooltip: 'OLED Battery Saver',
         ),
       ],
+      ),
     );
   }
 

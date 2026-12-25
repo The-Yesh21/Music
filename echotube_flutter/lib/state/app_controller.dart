@@ -8,6 +8,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../data/database_helper.dart';
 import '../models/song.dart';
 import '../models/song_identity.dart';
+import '../recommendation/audio/audio_analysis_queue.dart';
+import '../recommendation/audio/sqlite_audio_feature_provider.dart';
+import '../recommendation/models/recommendation_models.dart';
 import '../recommendation/recommendation_engine.dart';
 import '../services/audio_player_service.dart';
 import '../services/cloud_sync_service.dart';
@@ -31,10 +34,11 @@ class AppController extends ChangeNotifier {
     required this.db,
     required this.audioHandler,
     SleepTimerService? sleepTimer,
+    SqliteAudioFeatureProvider? audioFeatureProvider,
     RecommendationEngine? recommendationEngine,
     bool initialDarkMode = true,
-  }) : recommendationEngine =
-           recommendationEngine ?? RecommendationEngine(db: db),
+  }) : audioFeatureProvider =
+           audioFeatureProvider ?? SqliteAudioFeatureProvider(db: db),
        sleepTimer =
            sleepTimer ??
            SleepTimerService(
@@ -50,6 +54,17 @@ class AppController extends ChangeNotifier {
                  ),
              onCancelFadeOut: audioHandler.cancelFadeOut,
            ) {
+    this.recommendationEngine =
+        recommendationEngine ??
+        RecommendationEngine(
+          db: db,
+          audioFeatureProvider: this.audioFeatureProvider,
+        );
+    audioAnalysisQueue = AudioAnalysisQueue(
+      db: db,
+      featureProvider: this.audioFeatureProvider,
+      recommendationEngine: this.recommendationEngine,
+    );
     _isDarkMode = initialDarkMode;
     themeNotifier.value = initialDarkMode;
   }
@@ -57,7 +72,9 @@ class AppController extends ChangeNotifier {
   final DatabaseHelper db;
   final EchoTubeAudioHandler audioHandler;
   final SleepTimerService sleepTimer;
-  final RecommendationEngine recommendationEngine;
+  final SqliteAudioFeatureProvider audioFeatureProvider;
+  late final RecommendationEngine recommendationEngine;
+  late final AudioAnalysisQueue audioAnalysisQueue;
 
   List<Song> _songs = const [];
   List<ListeningContextEvent> _contextEvents = const [];
@@ -239,6 +256,7 @@ class AppController extends ChangeNotifier {
   List<String> _topArtists = const [];
   List<String> _topGenres = const [];
   List<RecommendedSong> _recommendedLibrary = const [];
+  List<DiscoveryShelf> _discoveryShelves = const [];
   List<RecommendedSong> _timeOfDayRecommendations = const [];
   List<DiscoveredRecommendation> _discoveredRecommendations = const [];
   List<EmotionCollection> _emotionCollections = const [];
@@ -257,6 +275,7 @@ class AppController extends ChangeNotifier {
   List<String> get topArtists => _topArtists;
   List<String> get topGenres => _topGenres;
   List<RecommendedSong> get recommendedLibrary => _recommendedLibrary;
+  List<DiscoveryShelf> get discoveryShelves => _discoveryShelves;
   List<RecommendedSong> get timeOfDayRecommendations =>
       _timeOfDayRecommendations;
   DayPhase get currentDayPhase => TasteEngine.instance.currentDayPhase();
@@ -419,7 +438,26 @@ class AppController extends ChangeNotifier {
           isEarlySkip: isEarlySkip,
           isFullPlay: isFullPlay,
         );
+    audioHandler.onAutoplayRefillNeeded =
+        (remaining, lastKey, currentKeys) async {
+          final more = await recommendationEngine.refillAutoplayQueueIfNeeded(
+            autoplayEnabled: audioHandler.isAutoplayNotifier.value,
+            remainingQueueLength: remaining,
+            lastQueuedKey: lastKey,
+            dayPhase: currentDayPhase.name,
+            currentQueueKeys: currentKeys,
+            songsOverride: _tasteLibrary,
+            eventsOverride: _tasteEvents,
+          );
+          return more.map((c) => c.song).toList();
+        };
     unawaited(sleepTimer.init());
+    unawaited(
+      audioFeatureProvider.refreshFromDb().then((_) {
+        recommendationEngine.invalidateCatalogCache();
+        unawaited(audioAnalysisQueue.start());
+      }).catchError((_) {}),
+    );
     if (!needsArtistSetup) unawaited(refreshDiscovery());
     unawaited(syncNow());
   }
@@ -471,6 +509,11 @@ class AppController extends ChangeNotifier {
         limit: 15,
       );
     }
+    _discoveryShelves = recommendationEngine.buildDiscoveryShelvesSync(
+      songs: library,
+      events: events,
+      dayPhase: currentDayPhase.name,
+    );
     _timeOfDayRecommendations = TasteEngine.instance.recommendForTimeOfDay(
       library,
       contextEvents: events,
@@ -633,6 +676,28 @@ class AppController extends ChangeNotifier {
   }
 
   final _removedDiscoveries = <SongIdentity>[];
+
+  /// Explicit "Not Feeling This" live pivot: logs negative feedback, pushes
+  /// the skipped vibe away via Rocchio, replaces upcoming queue tail, and
+  /// advances immediately to the next track.
+  Future<void> handleNotFeelingThis(Song song) async {
+    final regenerated = await recommendationEngine.handleNotFeelingThis(
+      song.songKey,
+      dayPhase: currentDayPhase.name,
+      limit: 15,
+      songsOverride: _tasteLibrary,
+      eventsOverride: _tasteEvents,
+    );
+    final nextSongs = regenerated.map((c) => c.song).toList();
+    if (nextSongs.isNotEmpty) {
+      audioHandler.replaceUpcomingQueue(nextSongs);
+      await audioHandler.skipToNext(fromAutoplay: false);
+    } else {
+      await audioHandler.skipToNext(fromAutoplay: false);
+    }
+    await _reloadFromDb();
+    notifyListeners();
+  }
 
   Future<void> removeSong(Song song) async {
     await db.setRecordingRemoved(song, true);
@@ -932,8 +997,10 @@ class AppController extends ChangeNotifier {
     audioHandler.recommendedQueue = null;
     audioHandler.rankUpcoming = null;
     audioHandler.onRecordListenOutcome = null;
+    audioHandler.onAutoplayRefillNeeded = null;
     audioHandler.historyRevision.removeListener(_onHistoryChanged);
     sleepTimer.dispose();
+    audioAnalysisQueue.dispose();
     themeNotifier.dispose();
     super.dispose();
   }

@@ -2,39 +2,56 @@ import 'dart:math' as math;
 
 import '../data/database_helper.dart';
 import '../models/song.dart';
+import 'discovery_shelf_service.dart';
+import 'metadata_enricher.dart';
 import 'models/recommendation_models.dart';
+import 'recommendation_analytics.dart';
 import 'recommendation_config.dart';
 import 'session_tracker.dart';
 import 'signal_scorer.dart';
 import 'vector_engine.dart';
 
-/// 3-stage offline hybrid recommendation engine:
-/// 1. Progressive cooldown filtering
-/// 2. Dual-vector (`uLong` + `uSession`) + day-phase + transition + UCB scoring
-/// 3. Greedy MMR diversity & artist-spacing re-ranking
+/// 3-stage offline hybrid recommendation engine with Phase 2 metadata fallback,
+/// discovery shelves, live "Not Feeling This" pivots, smart autoplay refill,
+/// rolling 7-day analytics, and a live-tunable debug snapshot.
 class RecommendationEngine {
   RecommendationEngine({
     required this.db,
     RecommendationConfig config = RecommendationConfig.defaults,
     SessionTracker? sessionTracker,
+    this.audioFeatureProvider = const NoOpAudioFeatureProvider(),
     int Function()? clockMs,
     math.Random? random,
   })  : _config = config,
         _signalScorer = SignalScorer(config: config),
-        _vectorEngine = VectorEngine(config: config),
+        _vectorEngine = VectorEngine(
+          config: config,
+          audioFeatureProvider: audioFeatureProvider,
+        ),
+        _shelfService = DiscoveryShelfService(config: config),
+        _analytics = const RecommendationAnalytics(),
         sessionTracker = sessionTracker ?? SessionTracker(config: config),
         _clockMs = clockMs ?? (() => DateTime.now().millisecondsSinceEpoch),
         _random = random ?? math.Random();
 
   final DatabaseHelper db;
-  final RecommendationConfig _config;
-  final SignalScorer _signalScorer;
-  final VectorEngine _vectorEngine;
+  final AudioFeatureProvider audioFeatureProvider;
+  final RecommendationAnalytics _analytics;
   final SessionTracker sessionTracker;
   final int Function() _clockMs;
   final math.Random _random;
 
+  RecommendationConfig _config;
+  SignalScorer _signalScorer;
+  VectorEngine _vectorEngine;
+  DiscoveryShelfService _shelfService;
+
+  /// Active tunable configuration.
+  RecommendationConfig get config => _config;
+
   List<Song>? _cachedSongs;
+  List<ListeningContextEvent>? _cachedEvents;
+  MetadataEnricher? _cachedEnricher;
   Map<String, SparseVector>? _cachedVectors;
   Map<String, String> _primaryArtistCache = const {};
   SignalProfile? _cachedSignals;
@@ -42,8 +59,39 @@ class RecommendationEngine {
   bool _catalogDirty = true;
   bool _longProfileDirty = true;
 
-  /// Invalidates cached song vectors and primary artist lookup (call after
-  /// songs are added, edited, removed, or synced).
+  /// Applies a live-tuned [RecommendationConfig] (used by Debug Inspector).
+  void updateConfig(RecommendationConfig next) {
+    final vectorsNeedRebuild =
+        next.artistFeatureWeight != _config.artistFeatureWeight ||
+        next.moodFeatureWeight != _config.moodFeatureWeight ||
+        next.genreFeatureWeight != _config.genreFeatureWeight ||
+        next.categoryFeatureWeight != _config.categoryFeatureWeight ||
+        next.artistInferredWeightScale != _config.artistInferredWeightScale ||
+        next.categoryInferredWeightScale != _config.categoryInferredWeightScale ||
+        next.idfStrength != _config.idfStrength;
+    _config = next;
+    _signalScorer = SignalScorer(config: next);
+    _vectorEngine = VectorEngine(
+      config: next,
+      audioFeatureProvider: audioFeatureProvider,
+    );
+    _shelfService = DiscoveryShelfService(config: next);
+    if (vectorsNeedRebuild) {
+      _catalogDirty = true;
+    }
+    _longProfileDirty = true;
+  }
+
+  /// Restores default recommendation weights and rebuilds derived profiles.
+  void resetConfig() => updateConfig(RecommendationConfig.defaults);
+
+  /// Clears live session memory (`uSession` and hard-skip list).
+  void resetSessionMemory() {
+    sessionTracker.reset();
+  }
+
+  /// Invalidates cached song vectors, enricher, and primary artist lookup
+  /// (call after songs are added, edited, removed, or synced).
   void invalidateCatalogCache() {
     _catalogDirty = true;
     _longProfileDirty = true;
@@ -112,6 +160,98 @@ class RecommendationEngine {
     return enriched;
   }
 
+  /// Logs an explicit "Not Feeling This" negative signal (`-1.2` weight,
+  /// `-0.55` Rocchio vector subtraction), adds [songKey] to
+  /// `sessionHardSkippedKeys`, and returns the regenerated upcoming queue.
+  Future<List<ScoredCandidate>> handleNotFeelingThis(
+    String songKey, {
+    required String dayPhase,
+    int limit = 15,
+    Set<String> excludeSongKeys = const {},
+    int listenedMs = 0,
+    int durationMs = 0,
+    List<Song>? songsOverride,
+    List<ListeningContextEvent>? eventsOverride,
+  }) async {
+    final nowMs = _clockMs();
+    final nowDt = DateTime.fromMillisecondsSinceEpoch(nowMs);
+    final sessionId = await sessionTracker.recordInteraction(
+      db: db,
+      songKey: songKey,
+      signalScore: _config.notFeelingThisSignalScore,
+      automatic: false,
+      listenedMs: listenedMs,
+      durationMs: durationMs,
+      endReason: PlaybackEndReason.notFeelingThis,
+      nowMs: nowMs,
+      forceHardSkip: true,
+      penaltyWeight: _config.notFeelingThisPenaltyWeight,
+    );
+
+    final event = ListeningContextEvent(
+      songKey: songKey,
+      dayPhase: dayPhase,
+      hourOfDay: nowDt.hour,
+      listenedMs: listenedMs,
+      durationMs: durationMs,
+      automatic: false,
+      source: PlaybackSource.recommendation,
+      endReason: PlaybackEndReason.notFeelingThis,
+      sessionId: sessionId,
+      wasEarlySkip: true,
+      wasRepeat: false,
+      playedAt: nowMs,
+    );
+    await db.recordListenOutcome(
+      songKey,
+      listenedMs: listenedMs,
+      isEarlySkip: true,
+      isFullPlay: false,
+      event: event,
+      sessionId: sessionId,
+    );
+    _longProfileDirty = true;
+
+    return getRecommendedQueue(
+      currentSongKey: songKey,
+      dayPhase: dayPhase,
+      limit: limit,
+      excludeSongKeys: {...excludeSongKeys, songKey},
+      songsOverride: songsOverride,
+      eventsOverride: eventsOverride,
+    );
+  }
+
+  /// Smart Autoplay / Endless Radio refill helper. Returns up to [batchSize]
+  /// new recommended songs when [remainingQueueLength] `<= threshold`, or an
+  /// empty list if no refill is needed.
+  Future<List<ScoredCandidate>> refillAutoplayQueueIfNeeded({
+    required bool autoplayEnabled,
+    required int remainingQueueLength,
+    required String? lastQueuedKey,
+    required String dayPhase,
+    required Set<String> currentQueueKeys,
+    int threshold = 2,
+    int batchSize = 10,
+    List<Song>? songsOverride,
+    List<ListeningContextEvent>? eventsOverride,
+  }) async {
+    if (!autoplayEnabled || remainingQueueLength > threshold) {
+      return const [];
+    }
+    final next = await getRecommendedQueue(
+      currentSongKey: lastQueuedKey,
+      dayPhase: dayPhase,
+      limit: batchSize,
+      excludeSongKeys: currentQueueKeys,
+      songsOverride: songsOverride,
+      eventsOverride: eventsOverride,
+    );
+    return next
+        .where((c) => !currentQueueKeys.contains(c.song.songKey))
+        .toList();
+  }
+
   Future<void> _ensureCachesLoaded({
     required int nowMs,
     List<Song>? songsOverride,
@@ -120,8 +260,18 @@ class RecommendationEngine {
     if (_catalogDirty || _cachedSongs == null || songsOverride != null) {
       final songs = songsOverride ?? await db.getActiveSongs();
       final active = songs.where((s) => !s.isRemoved).toList();
+      final enricher = MetadataEnricher.fromCatalog(
+        active,
+        artistWeightScale: _config.artistInferredWeightScale,
+        categoryWeightScale: _config.categoryInferredWeightScale,
+        audioFeatureProvider: audioFeatureProvider,
+      );
       _cachedSongs = active;
-      _cachedVectors = _vectorEngine.buildCatalogVectors(active);
+      _cachedEnricher = enricher;
+      _cachedVectors = _vectorEngine.buildCatalogVectors(
+        active,
+        enricher: enricher,
+      );
       _primaryArtistCache = {
         for (final song in active)
           song.songKey: VectorEngine.primaryArtist(song),
@@ -138,6 +288,7 @@ class RecommendationEngine {
         events: events,
         nowMs: nowMs,
       );
+      _cachedEvents = events;
       _cachedSignals = signals;
       _cachedLongProfile = _vectorEngine.computeLongTermProfile(
         catalogVectors: _cachedVectors!,
@@ -176,18 +327,217 @@ class RecommendationEngine {
             ? await db.getOutgoingTransitions(currentSongKey, limit: 50)
             : const <String, double>{});
 
+    final anchorTitle = currentSongKey == null
+        ? null
+        : activeSongs
+            .where((s) => s.songKey == currentSongKey)
+            .firstOrNull
+            ?.title;
+
     return _rankWithState(
       activeSongs: activeSongs,
       vectors: vectors,
+      enricher: _cachedEnricher,
       signals: signals,
       uLong: _cachedLongProfile,
       outgoingTransitions: outgoingTransitions,
       currentSongKey: currentSongKey,
+      anchorTitle: anchorTitle,
       dayPhase: dayPhase,
       limit: limit,
       excludeSongKeys: excludeSongKeys,
       nowMs: nowMs,
     );
+  }
+
+  /// Generates all Spotify-style discovery shelves asynchronously from the
+  /// cached catalog vectors and SQLite history/transitions.
+  Future<List<DiscoveryShelf>> getDiscoveryShelves({
+    required String dayPhase,
+    List<Song>? songsOverride,
+    List<ListeningContextEvent>? eventsOverride,
+    Map<String, Map<String, double>>? transitionsByKeyOverride,
+  }) async {
+    final nowMs = _clockMs();
+    await _ensureCachesLoaded(
+      nowMs: nowMs,
+      songsOverride: songsOverride,
+      eventsOverride: eventsOverride,
+    );
+    final activeSongs = _cachedSongs ?? const [];
+    if (activeSongs.isEmpty) return const [];
+    final events = _cachedEvents ?? const [];
+
+    final anchor = _shelfService.pickAnchorSong(
+      activeSongs: activeSongs,
+      events: events,
+      nowMs: nowMs,
+    );
+    final transMap = transitionsByKeyOverride ?? <String, Map<String, double>>{};
+    if (transitionsByKeyOverride == null && anchor != null) {
+      transMap[anchor.songKey] =
+          await db.getOutgoingTransitions(anchor.songKey, limit: 50);
+    }
+
+    return _shelfService.buildAllShelves(
+      activeSongs: activeSongs,
+      vectors: _cachedVectors ?? const {},
+      signals: _cachedSignals ?? SignalProfile.empty,
+      uLong: _cachedLongProfile,
+      events: events,
+      outgoingTransitionsByKey: transMap,
+      dayPhase: dayPhase,
+      nowMs: nowMs,
+      enricher: _cachedEnricher,
+    );
+  }
+
+  /// Synchronous shelf generator for UI updates without extra SQLite reads.
+  List<DiscoveryShelf> buildDiscoveryShelvesSync({
+    required List<Song> songs,
+    required List<ListeningContextEvent> events,
+    required String dayPhase,
+    Map<String, Map<String, double>> outgoingTransitionsByKey = const {},
+  }) {
+    final active = songs.where((s) => !s.isRemoved).toList();
+    if (active.isEmpty) return const [];
+    final nowMs = _clockMs();
+    final enricher = MetadataEnricher.fromCatalog(
+      active,
+      artistWeightScale: _config.artistInferredWeightScale,
+      categoryWeightScale: _config.categoryInferredWeightScale,
+      audioFeatureProvider: audioFeatureProvider,
+    );
+    final vectors = _vectorEngine.buildCatalogVectors(
+      active,
+      enricher: enricher,
+    );
+    final signals = _signalScorer.buildProfile(
+      activeSongs: active,
+      events: events,
+      nowMs: nowMs,
+    );
+    final uLong = _vectorEngine.computeLongTermProfile(
+      catalogVectors: vectors,
+      songAffinity: signals.songAffinity,
+    );
+    return _shelfService.buildAllShelves(
+      activeSongs: active,
+      vectors: vectors,
+      signals: signals,
+      uLong: uLong,
+      events: events,
+      outgoingTransitionsByKey: outgoingTransitionsByKey,
+      dayPhase: dayPhase,
+      nowMs: nowMs,
+      enricher: enricher,
+    );
+  }
+
+  /// Computes rolling 7-day recommendation health metrics from `play_events`.
+  Future<RecommendationHealthMetrics> getHealthMetrics({
+    List<Song>? songsOverride,
+    List<ListeningContextEvent>? eventsOverride,
+  }) async {
+    final nowMs = _clockMs();
+    await _ensureCachesLoaded(
+      nowMs: nowMs,
+      songsOverride: songsOverride,
+      eventsOverride: eventsOverride,
+    );
+    return _analytics.compute(
+      events: _cachedEvents ?? const [],
+      activeSongs: _cachedSongs ?? const [],
+      nowMs: nowMs,
+    );
+  }
+
+  /// Returns a complete snapshot for the hidden "Why This Song?" Debug Inspector.
+  Future<RecommendationDebugSnapshot> getDebugSnapshot({
+    String? currentSongKey,
+    required String dayPhase,
+    int limit = 15,
+    List<Song>? songsOverride,
+    List<ListeningContextEvent>? eventsOverride,
+    Map<String, double>? transitionsOverride,
+  }) async {
+    final nowMs = _clockMs();
+    await _ensureCachesLoaded(
+      nowMs: nowMs,
+      songsOverride: songsOverride,
+      eventsOverride: eventsOverride,
+    );
+    final activeSongs = _cachedSongs ?? const [];
+    final vectors = _cachedVectors ?? const {};
+    final enricher = _cachedEnricher;
+    final outgoingTransitions = transitionsOverride ??
+        (currentSongKey != null && currentSongKey.isNotEmpty
+            ? await db.getOutgoingTransitions(currentSongKey, limit: 50)
+            : const <String, double>{});
+    final anchorTitle = currentSongKey == null
+        ? null
+        : activeSongs
+            .where((s) => s.songKey == currentSongKey)
+            .firstOrNull
+            ?.title;
+
+    final sw = Stopwatch()..start();
+    final queue = _rankWithState(
+      activeSongs: activeSongs,
+      vectors: vectors,
+      enricher: enricher,
+      signals: _cachedSignals ?? SignalProfile.empty,
+      uLong: _cachedLongProfile,
+      outgoingTransitions: outgoingTransitions,
+      currentSongKey: currentSongKey,
+      anchorTitle: anchorTitle,
+      dayPhase: dayPhase,
+      limit: limit,
+      excludeSongKeys: const {},
+      nowMs: nowMs,
+    );
+    sw.stop();
+
+    final uSession = _vectorEngine.computeSessionProfile(
+      catalogVectors: vectors,
+      recentInteractions: sessionTracker.recentInteractions,
+    );
+    final health = _analytics.compute(
+      events: _cachedEvents ?? const [],
+      activeSongs: activeSongs,
+      nowMs: nowMs,
+    );
+
+    final enrichedLabels = <String, ({String moodLabel, String genreLabel})>{};
+    if (enricher != null) {
+      for (final item in queue) {
+        final resolved = enricher.resolve(item.song);
+        enrichedLabels[item.song.songKey] = (
+          moodLabel: resolved.formatMoodSummary(),
+          genreLabel: resolved.formatGenreSummary(),
+        );
+      }
+    }
+
+    return RecommendationDebugSnapshot(
+      sessionId: sessionTracker.sessionId,
+      dayPhase: dayPhase,
+      hardSkippedCount: sessionTracker.hardSkippedKeys.length,
+      topLongTokens: _topTokens(_cachedLongProfile, 6),
+      topSessionTokens: _topTokens(uSession, 6),
+      rankedQueue: queue,
+      health: health,
+      catalogSize: activeSongs.length,
+      elapsedMs: sw.elapsedMicroseconds / 1000.0,
+      enrichedBySongKey: enrichedLabels,
+    );
+  }
+
+  List<MapEntry<String, double>> _topTokens(SparseVector vec, int count) {
+    if (vec.isEmpty) return const [];
+    final entries = vec.values.entries.toList()
+      ..sort((a, b) => b.value.abs().compareTo(a.value.abs()));
+    return entries.take(count).toList();
   }
 
   /// Synchronous ranking path for adapting an existing upcoming queue slice
@@ -206,7 +556,16 @@ class RecommendationEngine {
     final active = candidates.where((s) => !s.isRemoved).toList();
     if (active.isEmpty) return const [];
 
-    final vectors = _vectorEngine.buildCatalogVectors(active);
+    final enricher = MetadataEnricher.fromCatalog(
+      active,
+      artistWeightScale: _config.artistInferredWeightScale,
+      categoryWeightScale: _config.categoryInferredWeightScale,
+      audioFeatureProvider: audioFeatureProvider,
+    );
+    final vectors = _vectorEngine.buildCatalogVectors(
+      active,
+      enricher: enricher,
+    );
     final artistMap = {
       for (final s in active) s.songKey: VectorEngine.primaryArtist(s),
     };
@@ -221,14 +580,22 @@ class RecommendationEngine {
       catalogVectors: vectors,
       songAffinity: signals.songAffinity,
     );
+    final anchorTitle = currentSongKey == null
+        ? null
+        : active
+            .where((s) => s.songKey == currentSongKey)
+            .firstOrNull
+            ?.title;
 
     return _rankWithState(
       activeSongs: active,
       vectors: vectors,
+      enricher: enricher,
       signals: signals,
       uLong: uLong,
       outgoingTransitions: outgoingTransitions,
       currentSongKey: currentSongKey,
+      anchorTitle: anchorTitle,
       dayPhase: dayPhase,
       limit: limit ?? active.length,
       excludeSongKeys: excludeSongKeys,
@@ -239,10 +606,12 @@ class RecommendationEngine {
   List<ScoredCandidate> _rankWithState({
     required List<Song> activeSongs,
     required Map<String, SparseVector> vectors,
+    required MetadataEnricher? enricher,
     required SignalProfile signals,
     required SparseVector uLong,
     required Map<String, double> outgoingTransitions,
     required String? currentSongKey,
+    required String? anchorTitle,
     required String dayPhase,
     required int limit,
     required Set<String> excludeSongKeys,
@@ -345,25 +714,45 @@ class RecommendationEngine {
             jitter;
       }
 
+      final breakdown = <String, double>{
+        'longSim': longSim,
+        'sessionSim': sessionSim,
+        'dayPhaseScore': phaseScore,
+        'transitionScore': transitionScore,
+        'ucbBonus': ucbBonus,
+        'likedBoost': likedBoost,
+        'mode': mode == 'normal'
+            ? 0.0
+            : mode == 'fresh_session'
+                ? 1.0
+                : mode == 'cold_start'
+                    ? 2.0
+                    : 3.0,
+      };
+      final enriched = enricher?.resolve(song);
+      final baseCandidate = ScoredCandidate(
+        song: song,
+        finalScore: score,
+        scoreBreakdown: breakdown,
+        inferredMood: enriched?.hasInferredMood == true
+            ? enriched!.formatMoodSummary()
+            : null,
+        inferredGenre: enriched?.hasInferredGenre == true
+            ? enriched!.formatGenreSummary()
+            : null,
+      );
       scored.add(
         ScoredCandidate(
           song: song,
           finalScore: score,
-          scoreBreakdown: {
-            'longSim': longSim,
-            'sessionSim': sessionSim,
-            'dayPhaseScore': phaseScore,
-            'transitionScore': transitionScore,
-            'ucbBonus': ucbBonus,
-            'likedBoost': likedBoost,
-            'mode': mode == 'normal'
-                ? 0.0
-                : mode == 'fresh_session'
-                    ? 1.0
-                    : mode == 'cold_start'
-                        ? 2.0
-                        : 3.0,
-          },
+          scoreBreakdown: breakdown,
+          explanation: DiscoveryShelfService.explainCandidate(
+            baseCandidate,
+            anchorTitle: anchorTitle,
+            dayPhase: dayPhase,
+          ),
+          inferredMood: baseCandidate.inferredMood,
+          inferredGenre: baseCandidate.inferredGenre,
         ),
       );
     }
@@ -433,7 +822,17 @@ class RecommendationEngine {
     final lookback = _config.mmrLookbackWindow;
 
     // Slot 1: highest raw hybrid relevance.
-    selected.add(remaining.removeAt(0));
+    final first = remaining.removeAt(0);
+    selected.add(
+      ScoredCandidate(
+        song: first.song,
+        finalScore: first.finalScore,
+        scoreBreakdown: {...first.scoreBreakdown, 'mmrPenalty': 0.0},
+        explanation: first.explanation,
+        inferredMood: first.inferredMood,
+        inferredGenre: first.inferredGenre,
+      ),
+    );
 
     while (selected.length < limit && remaining.isNotEmpty) {
       final windowStart = math.max(0, selected.length - lookback);
@@ -449,6 +848,7 @@ class RecommendationEngine {
 
       var bestIdx = 0;
       var bestMmr = double.negativeInfinity;
+      var bestPenalty = 0.0;
 
       for (var i = 0; i < remaining.length; i++) {
         final candidate = remaining[i];
@@ -469,16 +869,45 @@ class RecommendationEngine {
                 ? _config.recentArtistPenalty
                 : 0.0);
 
-        final mmrScore =
-            lambda * candidate.finalScore - oneMinusLambda * maxSim - artistPenalty;
+        final prevEnergy =
+            audioFeatureProvider.featuresFor(selected.last.song.songKey)?.energy;
+        final candEnergy =
+            audioFeatureProvider.featuresFor(candidate.song.songKey)?.energy;
+        final energyPenalty =
+            (prevEnergy != null && candEnergy != null)
+                ? (() {
+                    final jump = (candEnergy - prevEnergy).abs();
+                    return jump > 0.45
+                        ? (jump - 0.45) * _config.energyJumpPenaltyWeight
+                        : 0.0;
+                  })()
+                : 0.0;
+
+        final totalPenalty =
+            oneMinusLambda * maxSim + artistPenalty + energyPenalty;
+        final mmrScore = lambda * candidate.finalScore - totalPenalty;
 
         if (mmrScore > bestMmr) {
           bestMmr = mmrScore;
           bestIdx = i;
+          bestPenalty = totalPenalty;
         }
       }
 
-      selected.add(remaining.removeAt(bestIdx));
+      final chosen = remaining.removeAt(bestIdx);
+      selected.add(
+        ScoredCandidate(
+          song: chosen.song,
+          finalScore: chosen.finalScore,
+          scoreBreakdown: {
+            ...chosen.scoreBreakdown,
+            'mmrPenalty': bestPenalty,
+          },
+          explanation: chosen.explanation,
+          inferredMood: chosen.inferredMood,
+          inferredGenre: chosen.inferredGenre,
+        ),
+      );
     }
 
     return selected;

@@ -6,6 +6,8 @@ import '../data/database_helper.dart';
 import '../models/song.dart';
 import '../state/app_controller.dart';
 import '../theme/spotify_theme.dart';
+import '../ui/screens/recommendation_debug_screen.dart';
+import '../ui/widgets/discovery_shelves_section.dart';
 import '../widgets/album_art.dart';
 import '../widgets/card_stack.dart';
 import '../widgets/music_ui.dart';
@@ -42,6 +44,7 @@ class HomeScreen extends StatelessWidget {
         final newlyAdded = controller.newlyAddedSongs;
         final walkInStack = controller.walkInStackSongs;
         final recommendedLib = controller.recommendedLibrary;
+        final discoveryShelves = controller.discoveryShelves;
         final timePicks = controller.timeOfDayRecommendations;
         final dayPhase = controller.currentDayPhase;
         final shelfHeight =
@@ -269,6 +272,17 @@ class HomeScreen extends StatelessWidget {
                 ),
               ),
             ],
+            if (discoveryShelves.isNotEmpty)
+              SliverToBoxAdapter(
+                child: DiscoveryShelvesSection(
+                  shelves: discoveryShelves,
+                  onPlaySong: (song, queue) => controller.playSong(
+                    song,
+                    queue: queue,
+                    source: PlaybackSource.recommendation,
+                  ),
+                ),
+              ),
             if (recommendedLib.isNotEmpty) ...[
               const SliverToBoxAdapter(child: SizedBox(height: 22)),
               const SliverToBoxAdapter(child: _SectionHeader(title: 'For you')),
@@ -812,6 +826,21 @@ class _HomeHeader extends StatelessWidget {
   }
 
   void _openTools(BuildContext pageContext) {
+    var headerTapCount = 0;
+    void openInspector(BuildContext ctx) {
+      Navigator.pop(ctx);
+      Navigator.of(pageContext).push(
+        MaterialPageRoute<void>(
+          builder: (_) => RecommendationDebugScreen(
+            engine: controller.recommendationEngine,
+            dayPhase: controller.currentDayPhase.name,
+            currentSongKey:
+                controller.audioHandler.currentSongNotifier.value?.songKey,
+            audioAnalysisQueue: controller.audioAnalysisQueue,
+          ),
+        ),
+      );
+    }
     showModalBottomSheet<void>(
       context: pageContext,
       isScrollControlled: true,
@@ -826,9 +855,25 @@ class _HomeHeader extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'Listening settings',
-                  style: Theme.of(context).textTheme.titleLarge,
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    headerTapCount++;
+                    if (headerTapCount >= 5) {
+                      headerTapCount = 0;
+                      openInspector(sheet);
+                    }
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: Text(
+                        'Listening settings',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 12),
                 Text(
@@ -891,6 +936,15 @@ class _HomeHeader extends StatelessWidget {
                     Navigator.pop(sheet);
                     controller.toggleBatterySaver();
                   },
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.insights_rounded),
+                  title: const Text('Recommendation Inspector'),
+                  subtitle: const Text(
+                    '7-day health, live weights & why this song',
+                  ),
+                  onTap: () => openInspector(sheet),
                 ),
               ],
             ),

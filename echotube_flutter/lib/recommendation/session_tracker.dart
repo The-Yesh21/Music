@@ -53,9 +53,11 @@ class SessionTracker {
     required int durationMs,
     required PlaybackEndReason endReason,
     required int nowMs,
+    bool forceHardSkip = false,
+    double? penaltyWeight,
   }) async {
     final activeSessionId = ensureSession(nowMs);
-    final wasHardSkip = signalScore <= -0.9;
+    final wasHardSkip = forceHardSkip || signalScore <= -0.9;
     final ratio = durationMs > 0
         ? (listenedMs / durationMs).clamp(0.0, 2.0)
         : (wasHardSkip ? 0.0 : 0.5);
@@ -94,6 +96,7 @@ class SessionTracker {
         signalScore: signalScore,
         wasHardSkip: wasHardSkip,
         timestampMs: nowMs,
+        penaltyWeight: penaltyWeight,
       ),
     );
     if (_recentWindow.length > config.sessionWindowSize) {

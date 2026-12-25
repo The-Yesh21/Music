@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../data/database_helper.dart';
 import '../models/song.dart';
 import '../models/song_identity.dart';
+import '../recommendation/recommendation_engine.dart';
 import '../services/audio_player_service.dart';
 import '../services/cloud_sync_service.dart';
 import '../services/jiosaavn_service.dart';
@@ -30,8 +31,11 @@ class AppController extends ChangeNotifier {
     required this.db,
     required this.audioHandler,
     SleepTimerService? sleepTimer,
+    RecommendationEngine? recommendationEngine,
     bool initialDarkMode = true,
-  }) : sleepTimer =
+  }) : recommendationEngine =
+           recommendationEngine ?? RecommendationEngine(db: db),
+       sleepTimer =
            sleepTimer ??
            SleepTimerService(
              isPlaying: () => audioHandler.isPlaying,
@@ -53,6 +57,7 @@ class AppController extends ChangeNotifier {
   final DatabaseHelper db;
   final EchoTubeAudioHandler audioHandler;
   final SleepTimerService sleepTimer;
+  final RecommendationEngine recommendationEngine;
 
   List<Song> _songs = const [];
   List<ListeningContextEvent> _contextEvents = const [];
@@ -93,16 +98,28 @@ class AppController extends ChangeNotifier {
               event.songKey == latest.songKey &&
               event.playedAt == latest.playedAt,
         );
+    final effectiveCurrent =
+        excludePeacefulFromTaste &&
+                current != null &&
+                _isPeacefulSong(current)
+            ? null
+            : current;
+    final combinedEvents = [if (includeLatest) latest, ...events];
+    final ranked = recommendationEngine.rankCandidatesSync(
+      candidates: candidates,
+      dayPhase: currentDayPhase.name,
+      currentSongKey: effectiveCurrent?.songKey,
+      events: combinedEvents,
+      limit: candidates.length,
+    );
+    if (ranked.isNotEmpty) {
+      return ranked.map((r) => r.song).toList();
+    }
     return TasteEngine.instance.rankUpNext(
       candidates,
       library: _tasteLibrary,
-      currentSong:
-          excludePeacefulFromTaste &&
-              current != null &&
-              _isPeacefulSong(current)
-          ? null
-          : current,
-      events: [if (includeLatest) latest, ...events],
+      currentSong: effectiveCurrent,
+      events: combinedEvents,
     );
   }
 
@@ -390,6 +407,18 @@ class AppController extends ChangeNotifier {
     audioHandler.recommendedQueue = () =>
         _recommendedLibrary.map((r) => r.song).toList();
     audioHandler.rankUpcoming = _rankUpcoming;
+    audioHandler.onRecordListenOutcome =
+        (
+          ListeningContextEvent event, {
+          required bool isEarlySkip,
+          required bool isFullPlay,
+        }) => recommendationEngine.recordPlaybackEvent(
+          event,
+          listenedMs: event.listenedMs,
+          updateSongAggregates: true,
+          isEarlySkip: isEarlySkip,
+          isFullPlay: isFullPlay,
+        );
     unawaited(sleepTimer.init());
     if (!needsArtistSetup) unawaited(refreshDiscovery());
     unawaited(syncNow());
@@ -417,12 +446,31 @@ class AppController extends ChangeNotifier {
     );
     _topArtists = profile.topArtists;
     _topGenres = profile.topGenres;
-    _recommendedLibrary = TasteEngine.instance.recommendFromLibrary(
-      library.where((song) => song.songKey != currentSong?.songKey).toList(),
-      tasteProfile: profile,
-      contextEvents: events,
+    final hybrid = recommendationEngine.rankCandidatesSync(
+      candidates: library,
+      currentSongKey: currentSong?.songKey,
+      dayPhase: currentDayPhase.name,
+      events: events,
       limit: 15,
     );
+    if (hybrid.isNotEmpty) {
+      _recommendedLibrary = hybrid
+          .map(
+            (item) => RecommendedSong(
+              song: item.song,
+              score: item.finalScore,
+              reason: _reasonFromBreakdown(item.scoreBreakdown),
+            ),
+          )
+          .toList();
+    } else {
+      _recommendedLibrary = TasteEngine.instance.recommendFromLibrary(
+        library.where((song) => song.songKey != currentSong?.songKey).toList(),
+        tasteProfile: profile,
+        contextEvents: events,
+        limit: 15,
+      );
+    }
     _timeOfDayRecommendations = TasteEngine.instance.recommendForTimeOfDay(
       library,
       contextEvents: events,
@@ -432,6 +480,18 @@ class AppController extends ChangeNotifier {
     if (_sessionWalkInStack.isEmpty && _songs.isNotEmpty) {
       _buildFreshSessionStack();
     }
+  }
+
+  String _reasonFromBreakdown(Map<String, double> breakdown) {
+    final transition = breakdown['transitionScore'] ?? 0.0;
+    final sessionSim = breakdown['sessionSim'] ?? 0.0;
+    final phase = breakdown['dayPhaseScore'] ?? 0.0;
+    final ucb = breakdown['ucbBonus'] ?? 0.0;
+    if (transition >= 0.35) return 'Flows well from what you just played';
+    if (sessionSim >= 0.72) return 'Matches your current session vibe';
+    if (phase >= 0.70) return 'Great fit for ${currentDayPhase.name}';
+    if (ucb >= 0.75) return 'Fresh pick to rediscover';
+    return 'Tailored to your taste profile';
   }
 
   Future<void> refreshDiscovery() async {
@@ -493,6 +553,7 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     try {
       await CloudSyncService.instance.syncWithDatabase(db);
+      recommendationEngine.invalidateCatalogCache();
       await _reloadFromDb();
     } catch (_) {
       // Keep local library usable when offline or sync fails.
@@ -575,6 +636,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> removeSong(Song song) async {
     await db.setRecordingRemoved(song, true);
+    recommendationEngine.invalidateCatalogCache();
     final target = SongIdentity(song);
     _removedDiscoveries.add(target);
     _discoveredRecommendations = _discoveredRecommendations
@@ -591,6 +653,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> restoreSong(Song song) async {
     await db.setRecordingRemoved(song, false);
+    recommendationEngine.invalidateCatalogCache();
     _removedDiscoveries.removeWhere(SongIdentity(song).matches);
     await _reloadFromDb();
     notifyListeners();
@@ -732,6 +795,7 @@ class AppController extends ChangeNotifier {
     await db.setRecordingRemoved(song, false);
     _removedDiscoveries.removeWhere(SongIdentity(song).matches);
     await db.saveCustomSong(song);
+    recommendationEngine.invalidateCatalogCache();
     audioHandler.updateSongInQueue(song);
     await _reloadFromDb();
     notifyListeners();
@@ -804,6 +868,7 @@ class AppController extends ChangeNotifier {
     if (isCancelled?.call() ?? false) return 0;
     if (toInsert.isNotEmpty) {
       await db.upsertSongs(toInsert);
+      recommendationEngine.invalidateCatalogCache();
       await _reloadFromDb();
       notifyListeners();
       for (final s in toInsert) {
@@ -866,6 +931,7 @@ class AppController extends ChangeNotifier {
     audioHandler.currentSongNotifier.removeListener(_onCurrentSongChanged);
     audioHandler.recommendedQueue = null;
     audioHandler.rankUpcoming = null;
+    audioHandler.onRecordListenOutcome = null;
     audioHandler.historyRevision.removeListener(_onHistoryChanged);
     sleepTimer.dispose();
     themeNotifier.dispose();

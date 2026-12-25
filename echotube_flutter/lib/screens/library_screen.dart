@@ -1,18 +1,23 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 import '../models/song.dart';
 import '../state/app_controller.dart';
 import '../theme/spotify_theme.dart';
+import '../widgets/album_art.dart';
 import '../widgets/youtube_import_sheet.dart';
 
-enum _LibraryFilter { all, newlyAdded, happy, lonely, enjoyment, liked, downloaded }
+enum _LibraryFilter {
+  all,
+  newlyAdded,
+  happy,
+  lonely,
+  enjoyment,
+  liked,
+  downloaded,
+}
 
 class LibraryScreen extends StatefulWidget {
-  const LibraryScreen({
-    super.key,
-    required this.controller,
-  });
+  const LibraryScreen({super.key, required this.controller});
 
   final AppController controller;
 
@@ -88,149 +93,131 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
         return SafeArea(
           bottom: false,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Your Library',
-                        style: TextStyle(
-                          color: SpotifyColors.textPrimary,
-                          fontSize: 24,
-                          fontWeight: FontWeight.w700,
+          child: CustomScrollView(
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 10, 20, 9),
+                sliver: SliverToBoxAdapter(
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Your library',
+                              style: Theme.of(context).textTheme.headlineSmall,
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              '${filtered.length} ${filtered.length == 1 ? 'song' : 'songs'}',
+                              style: TextStyle(
+                                color: SpotifyColors.textSecondary,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ),
-                    Text(
-                      '${filtered.length} songs',
-                      style: TextStyle(
-                        color: SpotifyColors.textSecondary,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
+                      IconButton(
+                        onPressed: () =>
+                            showYouTubeImportSheet(context, widget.controller),
+                        icon: Icon(
+                          Icons.playlist_add_rounded,
+                          color: SpotifyColors.orangeAccent,
+                        ),
+                        tooltip: 'Import YouTube Playlist',
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    IconButton(
-                      onPressed: () =>
-                          showYouTubeImportSheet(context, widget.controller),
-                      icon: Icon(
-                        Icons.playlist_add_rounded,
-                        color: SpotifyColors.orangeAccent,
-                      ),
-                      tooltip: 'Import YouTube Playlist',
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-              SizedBox(
-                height: 42,
-                child: ListView.separated(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
+              SliverToBoxAdapter(
+                child: SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
-                  itemCount: _LibraryFilter.values.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 8),
-                  itemBuilder: (_, index) {
-                    final filter = _LibraryFilter.values[index];
-                    final selected = _selectedFilter == filter;
-                    return ChoiceChip(
-                      label: Text(_filterLabel(filter)),
-                      selected: selected,
-                      showCheckmark: false,
-                      onSelected: (_) {
-                        setState(() => _selectedFilter = filter);
-                      },
-                    );
-                  },
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: Row(
+                    children: [
+                      for (final filter in _LibraryFilter.values)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 7),
+                          child: ChoiceChip(
+                            label: Text(_filterLabel(filter)),
+                            selected: _selectedFilter == filter,
+                            showCheckmark: false,
+                            onSelected: (_) =>
+                                setState(() => _selectedFilter = filter),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                child: Row(
-                  children: [
-                    ElevatedButton.icon(
-                      onPressed: filtered.isEmpty
-                          ? null
-                          : () => widget.controller.playSongsList(
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
+                sliver: SliverToBoxAdapter(
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: SpotifyColors.accentFill,
+                          foregroundColor: SpotifyColors.onFill,
+                        ),
+                        onPressed: filtered.isEmpty
+                            ? null
+                            : () => widget.controller.playSongsList(
                                 filtered,
                                 shuffle: true,
                               ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: SpotifyColors.spotifyGreen,
-                        foregroundColor: Colors.black,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 20,
-                          vertical: 11,
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(24),
-                        ),
+                        icon: const Icon(Icons.shuffle_rounded, size: 19),
+                        label: const Text('Shuffle'),
                       ),
-                      icon: const Icon(Icons.shuffle_rounded, size: 20),
-                      label: const Text(
-                        'Shuffle Play',
-                        style: TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                    Spacer(),
-                    OutlinedButton.icon(
-                      onPressed: filtered.isEmpty || _isBatchDownloading
-                          ? null
-                          : () => _downloadAll(filtered),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: SpotifyColors.textPrimary,
-                        side: BorderSide(
-                          color: Colors.white.withValues(alpha: 0.25),
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(24),
-                        ),
-                      ),
-                      icon: _isBatchDownloading
-                          ? SizedBox(
-                              width: 15,
-                              height: 15,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: SpotifyColors.spotifyGreen,
+                      OutlinedButton.icon(
+                        onPressed: filtered.isEmpty || _isBatchDownloading
+                            ? null
+                            : () => _downloadAll(filtered),
+                        icon: _isBatchDownloading
+                            ? const SizedBox.square(
+                                dimension: 15,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(
+                                Icons.download_for_offline_outlined,
+                                size: 18,
                               ),
-                            )
-                          : const Icon(
-                              Icons.download_for_offline_outlined,
-                              size: 18,
-                            ),
-                      label: Text(
-                        _isBatchDownloading ? 'Downloading' : 'Download All',
-                        style: const TextStyle(fontSize: 12.5),
+                        label: Text(
+                          _isBatchDownloading ? 'Downloading…' : 'Download all',
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-              Expanded(
-                child: filtered.isEmpty
-                    ? Center(
-                        child: Text(
-                          'No songs in this view yet',
-                          style: TextStyle(color: SpotifyColors.textSecondary),
-                        ),
-                      )
-                    : ListView.builder(
-                        padding: const EdgeInsets.only(bottom: 130),
-                        itemCount: filtered.length,
-                        itemBuilder: (_, index) {
-                          final song = filtered[index];
-                          return _LibrarySongTile(
-                            song: song,
-                            queue: filtered,
-                            controller: widget.controller,
-                          );
-                        },
-                      ),
-              ),
+              if (filtered.isEmpty)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(
+                    child: Text(
+                      'No songs in this view yet',
+                      style: TextStyle(color: SpotifyColors.textSecondary),
+                    ),
+                  ),
+                )
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.only(bottom: 18),
+                  sliver: SliverList.builder(
+                    itemCount: filtered.length,
+                    itemBuilder: (_, index) => _LibrarySongTile(
+                      song: filtered[index],
+                      queue: filtered,
+                      controller: widget.controller,
+                    ),
+                  ),
+                ),
             ],
           ),
         );
@@ -253,27 +240,20 @@ class _LibrarySongTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = moodColor(song.category);
-    final url = song.imageUrl?.trim() ?? '';
     final progress = controller.downloadProgress[song.songKey];
-    final currentKey = controller.audioHandler.currentSongNotifier.value?.songKey;
+    final currentKey =
+        controller.audioHandler.currentSongNotifier.value?.songKey;
     final isCurrent = currentKey == song.songKey;
 
     return ListTile(
       onTap: () => controller.playSong(song, queue: queue),
       contentPadding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
       leading: ClipRRect(
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(10),
         child: SizedBox(
           width: 50,
           height: 50,
-          child: url.isNotEmpty
-              ? CachedNetworkImage(
-                  imageUrl: url,
-                  fit: BoxFit.cover,
-                  placeholder: (_, _) => _fallback(accent),
-                  errorWidget: (_, _, _) => _fallback(accent),
-                )
-              : _fallback(accent),
+          child: AlbumArt(url: song.imageUrl, accent: accent, decodeWidth: 144),
         ),
       ),
       title: Text(
@@ -288,67 +268,17 @@ class _LibrarySongTile extends StatelessWidget {
           fontSize: 14.5,
         ),
       ),
-      subtitle: Padding(
-        padding: const EdgeInsets.only(top: 3),
-        child: Row(
-          children: [
-            if (song.isDownloaded) ...[
-              Icon(
-                Icons.arrow_circle_down_rounded,
-                size: 14,
-                color: SpotifyColors.spotifyGreen,
-              ),
-              const SizedBox(width: 4),
-            ],
-            Flexible(
-              child: Text(
-                song.artist,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: SpotifyColors.textSecondary,
-                  fontSize: 12.5,
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-              decoration: BoxDecoration(
-                color: accent.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text(
-                song.category,
-                style: TextStyle(
-                  color: accent,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            if (song.playCount > 0) ...[
-              const SizedBox(width: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: SpotifyColors.elevated,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  '${song.playCount}×',
-                  style: TextStyle(
-                    color: song.playCount > 2
-                        ? SpotifyColors.orangeAccent
-                        : SpotifyColors.textSecondary,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
+      subtitle: Text(
+        [
+          song.artist,
+          song.category,
+          if (song.isDownloaded) 'Offline',
+          if (song.playCount > 0) '${song.playCount}×',
+        ].join(' · '),
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: Theme.of(context).textTheme.bodySmall
+            ?.copyWith(color: SpotifyColors.textSecondary),
       ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
@@ -366,7 +296,7 @@ class _LibrarySongTile extends StatelessWidget {
                 ),
               ),
             )
-          else
+          else if (MediaQuery.sizeOf(context).width >= 390)
             IconButton(
               onPressed: () {
                 if (song.isDownloaded) {
@@ -376,7 +306,7 @@ class _LibrarySongTile extends StatelessWidget {
                 }
               },
               visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
               padding: EdgeInsets.zero,
               icon: Icon(
                 song.isDownloaded
@@ -392,7 +322,7 @@ class _LibrarySongTile extends StatelessWidget {
           IconButton(
             onPressed: () => controller.toggleLike(song),
             visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
             padding: EdgeInsets.zero,
             icon: Icon(
               song.isLiked ? Icons.favorite : Icons.favorite_border,
@@ -403,18 +333,19 @@ class _LibrarySongTile extends StatelessWidget {
             ),
             tooltip: song.isLiked ? 'Unlike' : 'Like',
           ),
-          IconButton(
-            onPressed: () => _removeFromLibrary(context),
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-            padding: EdgeInsets.zero,
-            icon: Icon(
-              Icons.remove_circle_outline_rounded,
-              size: 20,
-              color: const Color(0xFFEF4444).withValues(alpha: 0.85),
+          if (MediaQuery.sizeOf(context).width >= 430)
+            IconButton(
+              onPressed: () => _removeFromLibrary(context),
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              padding: EdgeInsets.zero,
+              icon: Icon(
+                Icons.remove_circle_outline_rounded,
+                size: 20,
+                color: const Color(0xFFEF4444).withValues(alpha: 0.85),
+              ),
+              tooltip: 'Remove from Playlist',
             ),
-            tooltip: 'Remove from Playlist',
-          ),
           PopupMenuButton<String>(
             padding: EdgeInsets.zero,
             color: SpotifyColors.elevated,
@@ -474,12 +405,5 @@ class _LibrarySongTile extends StatelessWidget {
           ),
         ),
       );
-  }
-
-  Widget _fallback(Color accent) {
-    return Container(
-      color: SpotifyColors.elevated,
-      child: Icon(Icons.music_note_rounded, color: accent),
-    );
   }
 }

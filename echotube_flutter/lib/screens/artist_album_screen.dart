@@ -5,6 +5,7 @@ import '../models/song.dart';
 import '../services/jiosaavn_service.dart';
 import '../state/app_controller.dart';
 import '../theme/spotify_theme.dart';
+import '../widgets/album_art.dart';
 
 class ArtistAlbumScreen extends StatefulWidget {
   const ArtistAlbumScreen({
@@ -49,8 +50,7 @@ class _ArtistAlbumScreenState extends State<ArtistAlbumScreen> {
       if (!mounted) return;
 
       final lowerArtist = widget.artistName.trim().toLowerCase();
-      final existingKeys =
-          widget.localSongs.map((s) => s.songKey).toSet();
+      final existingKeys = widget.localSongs.map((s) => s.songKey).toSet();
 
       final matching = <JioSaavnTrack>[];
       final fallback = <JioSaavnTrack>[];
@@ -151,12 +151,16 @@ class _ArtistAlbumScreenState extends State<ArtistAlbumScreen> {
                           ),
                           onPressed: () async {
                             Navigator.of(sheetCtx).pop();
-                            await widget.controller
-                                .addSearchTrackToCategory(track, cat);
+                            await widget.controller.addSearchTrackToCategory(
+                              track,
+                              cat,
+                            );
                             if (mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
-                                  content: Text('Saved "${track.title}" to $cat'),
+                                  content: Text(
+                                    'Saved "${track.title}" to $cat',
+                                  ),
                                 ),
                               );
                             }
@@ -185,12 +189,12 @@ class _ArtistAlbumScreenState extends State<ArtistAlbumScreen> {
         final liveLocalSongs = widget.controller.songs
             .where(
               (s) =>
-                  !s.isRemoved &&
-                  s.artist.toLowerCase().contains(lowerArtist),
+                  !s.isRemoved && s.artist.toLowerCase().contains(lowerArtist),
             )
             .toList();
         final fullQueue = _buildCombinedPlaylist(liveLocalSongs);
-        final coverUrl = liveLocalSongs
+        final coverUrl =
+            liveLocalSongs
                 .map((s) => s.imageUrl)
                 .whereType<String>()
                 .where((u) => u.trim().isNotEmpty)
@@ -201,74 +205,63 @@ class _ArtistAlbumScreenState extends State<ArtistAlbumScreen> {
           backgroundColor: SpotifyColors.scaffoldBackground,
           body: CustomScrollView(
             slivers: [
-              SliverAppBar(
-                expandedHeight: 280,
-                pinned: true,
-                backgroundColor: SpotifyColors.scaffoldBackground,
-                flexibleSpace: FlexibleSpaceBar(
-                  background: Container(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          widget.accent.withValues(alpha: 0.72),
-                          SpotifyColors.scaffoldBackground,
-                        ],
-                      ),
-                    ),
-                    child: SafeArea(
-                      bottom: false,
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 44, 20, 16),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            Container(
-                              width: 152,
-                              height: 152,
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(10),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.black.withValues(alpha: 0.45),
-                                    blurRadius: 20,
-                                    offset: const Offset(0, 10),
-                                  ),
-                                ],
-                              ),
-                              clipBehavior: Clip.antiAlias,
-                              child: (coverUrl != null && coverUrl.isNotEmpty)
-                                  ? CachedNetworkImage(
-                                      imageUrl: coverUrl,
-                                      fit: BoxFit.cover,
-                                      errorWidget: (_, _, _) =>
-                                          _artistFallback(widget.accent),
-                                    )
-                                  : _artistFallback(widget.accent),
-                            ),
-                            const SizedBox(height: 14),
-                            Text(
-                              '${widget.artistName} Mix',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: SpotifyColors.textPrimary,
-                                fontSize: 22,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Artist Playlist • ${fullQueue.length} tracks',
-                              style: TextStyle(
-                                color: SpotifyColors.textSecondary,
-                                fontSize: 12.5,
-                              ),
-                            ),
-                          ],
+              const SliverAppBar(pinned: true, title: Text('Artist mix')),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 10, 20, 8),
+                sliver: SliverToBoxAdapter(
+                  child: ArtworkTint(
+                    url: coverUrl,
+                    fallback: widget.accent,
+                    builder: (context, color) => AnimatedContainer(
+                      duration: MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : const Duration(milliseconds: 280),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: ambientSurface(
+                          color,
+                          SpotifyColors.surface,
+                          strength: .17,
                         ),
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: Row(
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(12),
+                            child: SizedBox.square(
+                              dimension: MediaQuery.sizeOf(context).width < 380
+                                  ? 72
+                                  : 106,
+                              child: AlbumArt(
+                                url: coverUrl,
+                                accent: widget.accent,
+                                decodeWidth: 320,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  widget.artistName,
+                                  maxLines: 3,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.titleLarge,
+                                ),
+                                const SizedBox(height: 5),
+                                Text(
+                                  '${fullQueue.length} ${fullQueue.length == 1 ? 'track' : 'tracks'}',
+                                  style: TextStyle(
+                                    color: SpotifyColors.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -288,8 +281,10 @@ class _ArtistAlbumScreenState extends State<ArtistAlbumScreen> {
                           ),
                           onPressed: fullQueue.isEmpty
                               ? null
-                              : () => widget.controller
-                                  .playSongsList(fullQueue, shuffle: false),
+                              : () => widget.controller.playSongsList(
+                                  fullQueue,
+                                  shuffle: false,
+                                ),
                           icon: const Icon(Icons.play_arrow_rounded),
                           label: const Text(
                             'Play',
@@ -307,8 +302,10 @@ class _ArtistAlbumScreenState extends State<ArtistAlbumScreen> {
                           ),
                           onPressed: fullQueue.isEmpty
                               ? null
-                              : () => widget.controller
-                                  .playSongsList(fullQueue, shuffle: true),
+                              : () => widget.controller.playSongsList(
+                                  fullQueue,
+                                  shuffle: true,
+                                ),
                           icon: const Icon(Icons.shuffle_rounded),
                           label: const Text(
                             'Shuffle',
@@ -341,8 +338,8 @@ class _ArtistAlbumScreenState extends State<ArtistAlbumScreen> {
                     return _LibraryArtistTile(
                       song: song,
                       accent: widget.accent,
-                      onTap: () => widget.controller
-                          .playSong(song, queue: fullQueue),
+                      onTap: () =>
+                          widget.controller.playSong(song, queue: fullQueue),
                       onToggleLike: () => widget.controller.toggleLike(song),
                     );
                   },
@@ -395,7 +392,8 @@ class _ArtistAlbumScreenState extends State<ArtistAlbumScreen> {
                         child: SizedBox(
                           width: 48,
                           height: 48,
-                          child: (track.imageUrl != null &&
+                          child:
+                              (track.imageUrl != null &&
                                   track.imageUrl!.isNotEmpty)
                               ? CachedNetworkImage(
                                   imageUrl: track.imageUrl!,
@@ -509,10 +507,7 @@ class _LibraryArtistTile extends StatelessWidget {
         '${song.category} • ${song.artist}',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          color: SpotifyColors.textSecondary,
-          fontSize: 12.5,
-        ),
+        style: TextStyle(color: SpotifyColors.textSecondary, fontSize: 12.5),
       ),
       trailing: IconButton(
         onPressed: onToggleLike,

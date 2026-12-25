@@ -30,6 +30,7 @@ class AppController extends ChangeNotifier {
     required this.db,
     required this.audioHandler,
     SleepTimerService? sleepTimer,
+    bool initialDarkMode = true,
   }) : sleepTimer =
            sleepTimer ??
            SleepTimerService(
@@ -44,7 +45,10 @@ class AppController extends ChangeNotifier {
                    shouldCancel: shouldCancel,
                  ),
              onCancelFadeOut: audioHandler.cancelFadeOut,
-           );
+           ) {
+    _isDarkMode = initialDarkMode;
+    themeNotifier.value = initialDarkMode;
+  }
 
   final DatabaseHelper db;
   final EchoTubeAudioHandler audioHandler;
@@ -103,6 +107,7 @@ class AppController extends ChangeNotifier {
   }
 
   bool _isLoading = true;
+  bool startupFailed = false;
   bool needsArtistSetup = false;
   List<String> favoriteArtists = const [];
   List<String> favoriteMoods = const [];
@@ -120,26 +125,28 @@ class AppController extends ChangeNotifier {
     _sessionWalkInStack = const [];
     _recomputeRecommendations();
     if (completingSetup) {
-      final queue = await _onboardingQueue();
+      final hasChoices = artists.isNotEmpty || moods.isNotEmpty;
       await prefs.setBool('taste_onboarding_v2', true);
       needsArtistSetup = false;
       notifyListeners();
-      if (queue.isNotEmpty) {
-        unawaited(
-          audioHandler.playQueue(
-            queue,
-            shuffle: false,
-            automatic: true,
-            source: PlaybackSource.recommendation,
-          ),
-        );
-      } else if (artists.isNotEmpty || moods.isNotEmpty) {
-        audioHandler.errorNotifier.value =
-            'No matching music is available yet. Try Search when connected.';
-      }
+      if (hasChoices) unawaited(_playOnboardingChoices());
     }
     notifyListeners();
     unawaited(refreshDiscovery());
+  }
+
+  Future<void> _playOnboardingChoices() async {
+    final current = audioHandler.currentSongNotifier.value;
+    final queue = await _onboardingQueue();
+    if (audioHandler.currentSongNotifier.value?.songKey != current?.songKey) {
+      return;
+    }
+    if (queue.isEmpty) {
+      audioHandler.errorNotifier.value =
+          'No matching music is available yet. Try Search when connected.';
+      return;
+    }
+    await audioHandler.playQueue(queue, source: PlaybackSource.recommendation);
   }
 
   Future<List<Song>> _onboardingQueue() async {
@@ -209,7 +216,7 @@ class AppController extends ChangeNotifier {
   bool _isSyncing = false;
   bool _isBatterySaver = false;
   bool _isDarkMode = true;
-  static const String _darkModePrefKey = 'echotube_dark_mode';
+  static const String darkModePreferenceKey = 'echotube_dark_mode';
   final ValueNotifier<bool> themeNotifier = ValueNotifier<bool>(true);
   final Map<String, double> _downloadProgress = {};
   List<String> _topArtists = const [];
@@ -343,60 +350,49 @@ class AppController extends ChangeNotifier {
         .toList();
   }
 
-  Future<void> init() async {
+  Future<void> init({SharedPreferences? existingPreferences}) async {
     _isLoading = true;
+    startupFailed = false;
     notifyListeners();
 
     try {
-      final prefs = await SharedPreferences.getInstance();
+      const waitLimit = Duration(seconds: 10);
+      final prefs =
+          existingPreferences ??
+          await SharedPreferences.getInstance().timeout(waitLimit);
       excludePeacefulFromTaste = prefs.getBool(_peacefulTastePref) ?? false;
       favoriteArtists = prefs.getStringList('favorite_artists_v1') ?? const [];
       favoriteMoods = prefs.getStringList('favorite_moods_v2') ?? const [];
       needsArtistSetup = prefs.getBool('taste_onboarding_v2') != true;
-      _isDarkMode = prefs.getBool(_darkModePrefKey) ?? true;
+      _isDarkMode = prefs.getBool(darkModePreferenceKey) ?? _isDarkMode;
       SpotifyColors.setDarkMode(_isDarkMode);
       themeNotifier.value = _isDarkMode;
 
-      await _reloadFromDb();
+      await _reloadFromDb(timeout: waitLimit);
       if (_songs.isEmpty) {
         final rawJson = await rootBundle.loadString(
           'assets/categorized_songs.json',
         );
-        await db.seedFromAssetJson(rawJson);
-        await _reloadFromDb();
+        await db.seedFromAssetJson(rawJson).timeout(waitLimit);
+        await _reloadFromDb(timeout: waitLimit);
       }
+    } catch (error) {
+      startupFailed = true;
+      debugPrint('Unable to open the EchoTube library: $error');
+      return;
     } finally {
       _isLoading = false;
       notifyListeners();
     }
 
-    // Auto-start the walk-in stack if nothing is currently playing.
     audioHandler.currentSongNotifier.addListener(_onCurrentSongChanged);
     audioHandler.historyRevision.addListener(_onHistoryChanged);
     audioHandler.recommendedQueue = () =>
         _recommendedLibrary.map((r) => r.song).toList();
     audioHandler.rankUpcoming = _rankUpcoming;
-    if (!needsArtistSetup && audioHandler.currentSongNotifier.value == null) {
-      unawaited(_startPersonalizedPlayback());
-    }
-
     unawaited(sleepTimer.init());
     if (!needsArtistSetup) unawaited(refreshDiscovery());
     unawaited(syncNow());
-  }
-
-  Future<void> _startPersonalizedPlayback() async {
-    final queue = favoriteArtists.isEmpty && favoriteMoods.isEmpty
-        ? walkInStackSongs
-        : await _onboardingQueue();
-    if (audioHandler.currentSongNotifier.value == null && queue.isNotEmpty) {
-      await audioHandler.playQueue(
-        queue,
-        shuffle: false,
-        automatic: true,
-        source: PlaybackSource.recommendation,
-      );
-    }
   }
 
   void _onCurrentSongChanged() {
@@ -481,9 +477,13 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> _reloadFromDb() async {
-    _songs = await db.getAllSongs();
-    _contextEvents = await db.getRecentContextEvents();
+  Future<void> _reloadFromDb({Duration? timeout}) async {
+    final songs = db.getAllSongs();
+    _songs = timeout == null ? await songs : await songs.timeout(timeout);
+    final history = db.getRecentContextEvents();
+    _contextEvents = timeout == null
+        ? await history
+        : await history.timeout(timeout);
     _recomputeRecommendations();
   }
 
@@ -855,7 +855,7 @@ class AppController extends ChangeNotifier {
     themeNotifier.value = _isDarkMode;
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_darkModePrefKey, _isDarkMode);
+    await prefs.setBool(darkModePreferenceKey, _isDarkMode);
   }
 
   @override

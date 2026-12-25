@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'data/database_helper.dart';
 import 'screens/home_screen.dart';
@@ -17,18 +17,20 @@ import 'theme/spotify_theme.dart';
 import 'widgets/dynamic_island.dart';
 import 'widgets/echo_dock.dart';
 import 'widgets/mini_player.dart';
+import 'widgets/welcome_experience.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await SystemChrome.setPreferredOrientations([
-    DeviceOrientation.portraitUp,
-  ]);
+  final preferences = SharedPreferences.getInstance()
+      .then<SharedPreferences?>(
+        (prefs) => prefs,
+        onError: (Object _, StackTrace _) => null,
+      )
+      .timeout(const Duration(seconds: 3), onTimeout: () => null);
 
   final audioHandler = await AudioService.init(
-    builder: () => EchoTubeAudioHandler(
-      DatabaseHelper.instance,
-      JioSaavnService.instance,
-    ),
+    builder: () =>
+        EchoTubeAudioHandler(DatabaseHelper.instance, JioSaavnService.instance),
     config: const AudioServiceConfig(
       androidNotificationChannelId: 'com.echotube.channel.audio',
       androidNotificationChannelName: 'EchoTube Playback',
@@ -44,22 +46,34 @@ Future<void> main() async {
     ),
   );
 
+  final prefs = await preferences;
   final controller = AppController(
     db: DatabaseHelper.instance,
     audioHandler: audioHandler,
+    initialDarkMode:
+        prefs?.getBool(AppController.darkModePreferenceKey) ?? true,
   );
-  // Render the UI immediately so startup never stalls on SQLite/asset loading.
-  runApp(EchoTubeApp(controller: controller));
-  unawaited(controller.init());
+  runApp(
+    EchoTubeApp(
+      controller: controller,
+      showWelcome: true,
+      returning: prefs?.getBool('taste_onboarding_v2') ?? false,
+    ),
+  );
+  unawaited(controller.init(existingPreferences: prefs));
 }
 
 class EchoTubeApp extends StatelessWidget {
   const EchoTubeApp({
     super.key,
     required this.controller,
+    this.showWelcome = false,
+    this.returning = false,
   });
 
   final AppController controller;
+  final bool showWelcome;
+  final bool returning;
 
   @override
   Widget build(BuildContext context) {
@@ -71,7 +85,32 @@ class EchoTubeApp extends StatelessWidget {
           title: 'EchoTube',
           debugShowCheckedModeBanner: false,
           theme: buildSpotifyTheme(isDark: isDark),
-          home: _EchoTubeShell(controller: controller),
+          themeAnimationDuration:
+              WidgetsBinding
+                  .instance
+                  .platformDispatcher
+                  .accessibilityFeatures
+                  .disableAnimations
+              ? Duration.zero
+              : const Duration(milliseconds: 280),
+          home: showWelcome
+              ? ListenableBuilder(
+                  listenable: controller,
+                  child: _EchoTubeShell(controller: controller),
+                  builder: (_, shell) => WelcomeExperience(
+                    ready: !controller.isLoading && !controller.startupFailed,
+                    returning: returning,
+                    failed: controller.startupFailed,
+                    artworkUrl: controller
+                        .audioHandler
+                        .currentSongNotifier
+                        .value
+                        ?.imageUrl,
+                    onRetry: () => unawaited(controller.init()),
+                    child: shell!,
+                  ),
+                )
+              : _EchoTubeShell(controller: controller),
         );
       },
     );
@@ -127,6 +166,7 @@ class _EchoTubeShellState extends State<_EchoTubeShell> {
             initial: widget.controller.favoriteArtists,
             initialMoods: widget.controller.favoriteMoods,
             onSave: widget.controller.saveFavoriteArtists,
+            playOnSave: true,
           );
         }
         return Stack(

@@ -35,12 +35,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(
       find.descendant(
-        of: find.byType(GridView),
+        of: find.byType(SliverGrid),
         matching: find.text('New Artist'),
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Continue · 1 selected'));
+    await tester.tap(find.text('Save preferences'));
     await tester.pumpAndSettle();
     expect(saved, ['New Artist']);
   });

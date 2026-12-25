@@ -14,7 +14,6 @@ import 'services/audio_player_service.dart';
 import 'services/jiosaavn_service.dart';
 import 'state/app_controller.dart';
 import 'theme/spotify_theme.dart';
-import 'widgets/dynamic_island.dart';
 import 'widgets/echo_dock.dart';
 import 'widgets/mini_player.dart';
 import 'widgets/welcome_experience.dart';
@@ -144,9 +143,8 @@ class _EchoTubeShellState extends State<_EchoTubeShell> {
   void _onAudioError() {
     final message = widget.controller.audioHandler.errorNotifier.value;
     if (message == null || message.trim().isEmpty || !mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -160,7 +158,8 @@ class _EchoTubeShellState extends State<_EchoTubeShell> {
     return ListenableBuilder(
       listenable: widget.controller,
       builder: (context, _) {
-        if (!widget.controller.isLoading && widget.controller.needsArtistSetup) {
+        if (!widget.controller.isLoading &&
+            widget.controller.needsArtistSetup) {
           return FavoriteArtistsScreen(
             library: widget.controller.songs,
             initial: widget.controller.favoriteArtists,
@@ -172,65 +171,70 @@ class _EchoTubeShellState extends State<_EchoTubeShell> {
         return Stack(
           children: [
             Scaffold(
-              body: Column(
-                children: [
-                  DynamicIslandBar(controller: widget.controller),
-                  Expanded(
-                    child: IndexedStack(
-                      index: _currentIndex,
-                      children: pages,
-                    ),
-                  ),
-                ],
-              ),
-              bottomNavigationBar: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  MiniPlayer(controller: widget.controller),
-                  EchoDock(
-                    items: [
-                      EchoDockItem(
-                        icon: Icons.home_outlined,
-                        activeIcon: Icons.home_rounded,
-                        label: 'Home',
-                        isActive: _currentIndex == 0,
-                        onTap: () => setState(() => _currentIndex = 0),
-                      ),
-                      EchoDockItem(
-                        icon: Icons.search_rounded,
-                        activeIcon: Icons.search_rounded,
-                        label: 'Search',
-                        isActive: _currentIndex == 1,
-                        onTap: () => setState(() => _currentIndex = 1),
-                      ),
-                      EchoDockItem(
-                        icon: Icons.library_music_outlined,
-                        activeIcon: Icons.library_music_rounded,
-                        label: 'Your Library',
-                        isActive: _currentIndex == 2,
-                        badge: widget.controller.downloadedSongs.isNotEmpty
-                            ? '${widget.controller.downloadedSongs.length}'
-                            : null,
-                        onTap: () => setState(() => _currentIndex = 2),
-                      ),
+              body: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 860),
+                  child: IndexedStack(
+                    index: _currentIndex,
+                    children: [
+                      for (final (index, page) in pages.indexed)
+                        TickerMode(
+                          enabled: index == _currentIndex,
+                          child: page,
+                        ),
                     ],
-                    trailingItem: EchoDockItem(
-                      icon: Icons.shuffle_rounded,
-                      activeIcon: Icons.shuffle_rounded,
-                      label: 'Shuffle Mix',
-                      onTap: () => widget.controller.playSongsList(
-                        widget.controller.walkInStackSongs,
-                        shuffle: true,
-                      ),
-                    ),
                   ),
-                ],
+                ),
               ),
+              bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0
+                  ? null
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        MiniPlayer(controller: widget.controller),
+                        EchoDock(
+                          items: [
+                            EchoDockItem(
+                              icon: Icons.home_outlined,
+                              activeIcon: Icons.home_rounded,
+                              label: 'Home',
+                              isActive: _currentIndex == 0,
+                              onTap: () => setState(() => _currentIndex = 0),
+                            ),
+                            EchoDockItem(
+                              icon: Icons.search_rounded,
+                              activeIcon: Icons.search_rounded,
+                              label: 'Search',
+                              isActive: _currentIndex == 1,
+                              onTap: () => setState(() => _currentIndex = 1),
+                            ),
+                            EchoDockItem(
+                              icon: Icons.library_music_outlined,
+                              activeIcon: Icons.library_music_rounded,
+                              label: 'Library',
+                              isActive: _currentIndex == 2,
+                              badge:
+                                  widget.controller.downloadedSongs.isNotEmpty
+                                  ? '${widget.controller.downloadedSongs.length}'
+                                  : null,
+                              onTap: () => setState(() => _currentIndex = 2),
+                            ),
+                          ],
+                          trailingItem: EchoDockItem(
+                            icon: Icons.shuffle_rounded,
+                            activeIcon: Icons.shuffle_rounded,
+                            label: 'Shuffle',
+                            onTap: () => widget.controller.playSongsList(
+                              widget.controller.walkInStackSongs,
+                              shuffle: true,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
             ),
             if (widget.controller.isBatterySaver)
-              BatterySaverOverlay(
-                onWake: widget.controller.toggleBatterySaver,
-              ),
+              BatterySaverOverlay(onWake: widget.controller.toggleBatterySaver),
           ],
         );
       },

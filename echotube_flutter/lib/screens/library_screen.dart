@@ -123,7 +123,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             showYouTubeImportSheet(context, widget.controller),
                         icon: Icon(
                           Icons.playlist_add_rounded,
-                          color: SpotifyColors.orangeAccent,
+                          color: SpotifyColors.accent,
                         ),
                         tooltip: 'Import YouTube Playlist',
                       ),
@@ -262,7 +262,7 @@ class _LibrarySongTile extends StatelessWidget {
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
           color: isCurrent
-              ? SpotifyColors.spotifyGreen
+              ? SpotifyColors.accent
               : SpotifyColors.textPrimary,
           fontWeight: FontWeight.w600,
           fontSize: 14.5,
@@ -292,7 +292,7 @@ class _LibrarySongTile extends StatelessWidget {
                 child: CircularProgressIndicator(
                   value: progress > 0 ? progress : null,
                   strokeWidth: 2,
-                  color: SpotifyColors.spotifyGreen,
+                  color: SpotifyColors.accent,
                 ),
               ),
             )
@@ -314,7 +314,7 @@ class _LibrarySongTile extends StatelessWidget {
                     : Icons.download_for_offline_outlined,
                 size: 20,
                 color: song.isDownloaded
-                    ? SpotifyColors.spotifyGreen
+                    ? SpotifyColors.accent
                     : SpotifyColors.textSecondary,
               ),
               tooltip: song.isDownloaded ? 'Downloaded' : 'Download',
@@ -328,7 +328,7 @@ class _LibrarySongTile extends StatelessWidget {
               song.isLiked ? Icons.favorite : Icons.favorite_border,
               size: 20,
               color: song.isLiked
-                  ? SpotifyColors.spotifyGreen
+                  ? SpotifyColors.accent
                   : SpotifyColors.textSecondary,
             ),
             tooltip: song.isLiked ? 'Unlike' : 'Like',

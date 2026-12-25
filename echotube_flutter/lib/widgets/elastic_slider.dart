@@ -124,7 +124,7 @@ class _ElasticSliderState extends State<ElasticSlider>
   Widget build(BuildContext context) {
     final trackColor = widget.trackColor ??
         SpotifyColors.textSecondary.withValues(alpha: 0.28);
-    final rangeColor = widget.rangeColor ?? SpotifyColors.orangeAccent;
+    final rangeColor = widget.rangeColor ?? SpotifyColors.accent;
     final bubbleTextColor = widget.bubbleTextColor ?? SpotifyColors.onAccent;
     final fraction = _fractionFor(widget.value);
     final label = widget.formatValue != null

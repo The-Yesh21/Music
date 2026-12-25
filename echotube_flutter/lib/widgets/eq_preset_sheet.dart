@@ -67,7 +67,7 @@ class _EqPresetSheet extends StatelessWidget {
                           children: [
                             Icon(
                               Icons.graphic_eq_rounded,
-                              color: SpotifyColors.orangeAccent,
+                              color: SpotifyColors.accent,
                               size: 22,
                             ),
                             const SizedBox(width: 8),
@@ -93,7 +93,7 @@ class _EqPresetSheet extends StatelessWidget {
                               child: Text(
                                 activePreset.shortLabel,
                                 style: TextStyle(
-                                  color: SpotifyColors.orangeAccent,
+                                  color: SpotifyColors.accent,
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w700,
                                 ),
@@ -131,7 +131,7 @@ class _EqPresetSheet extends StatelessWidget {
                                   ? SpotifyColors.textSecondary
                                       .withValues(alpha: 0.4)
                                   : isVocalBand
-                                      ? SpotifyColors.orangeAccent
+                                      ? SpotifyColors.accent
                                       : SpotifyColors.textPrimary
                                           .withValues(alpha: 0.8);
                               return Column(
@@ -170,7 +170,7 @@ class _EqPresetSheet extends StatelessWidget {
                                     _formatHz(band.centerHz),
                                     style: TextStyle(
                                       color: isVocalBand
-                                          ? SpotifyColors.orangeAccent
+                                          ? SpotifyColors.accent
                                           : SpotifyColors.textSecondary,
                                       fontSize: 10.5,
                                       fontWeight: isVocalBand
@@ -192,17 +192,17 @@ class _EqPresetSheet extends StatelessWidget {
                             return ChoiceChip(
                               label: Text(preset.label),
                               selected: selected,
-                              selectedColor: SpotifyColors.orangeAccent
+                              selectedColor: SpotifyColors.accent
                                   .withValues(alpha: 0.22),
                               backgroundColor: SpotifyColors.elevated,
                               side: BorderSide(
                                 color: selected
-                                    ? SpotifyColors.orangeAccent
+                                    ? SpotifyColors.accent
                                     : SpotifyColors.divider,
                               ),
                               labelStyle: TextStyle(
                                 color: selected
-                                    ? SpotifyColors.orangeAccent
+                                    ? SpotifyColors.accent
                                     : SpotifyColors.textPrimary,
                                 fontWeight: selected
                                     ? FontWeight.w700
@@ -216,7 +216,7 @@ class _EqPresetSheet extends StatelessWidget {
                         const SizedBox(height: 12),
                         SwitchListTile.adaptive(
                           contentPadding: EdgeInsets.zero,
-                          activeThumbColor: SpotifyColors.orangeAccent,
+                          activeThumbColor: SpotifyColors.accent,
                           title: Text(
                             'Loudness Normalization',
                             style: TextStyle(

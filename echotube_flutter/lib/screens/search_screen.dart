@@ -228,7 +228,7 @@ class _SearchScreenState extends State<SearchScreen> {
                         alreadyHere
                             ? Icons.check_circle_rounded
                             : Icons.add_circle_outline_rounded,
-                        color: alreadyHere ? SpotifyColors.spotifyGreen : null,
+                        color: alreadyHere ? SpotifyColors.accent : null,
                       ),
                       onTap: () async {
                         Navigator.of(ctx).pop();
@@ -328,7 +328,7 @@ class _SearchScreenState extends State<SearchScreen> {
                       showYouTubeImportSheet(context, widget.controller),
                   icon: Icon(
                     Icons.playlist_add_rounded,
-                    color: SpotifyColors.orangeAccent,
+                    color: SpotifyColors.accent,
                   ),
                   tooltip: 'Import a playlist',
                 ),
@@ -370,7 +370,7 @@ class _SearchScreenState extends State<SearchScreen> {
                       onPressed: _openAudioSearch,
                       icon: Icon(
                         Icons.mic_rounded,
-                        color: SpotifyColors.orangeAccent,
+                        color: SpotifyColors.accent,
                       ),
                       tooltip: 'Hum or Identify Song',
                     ),
@@ -399,7 +399,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 : _isSearching
                 ? Center(
                     child: CircularProgressIndicator(
-                      color: SpotifyColors.spotifyGreen,
+                      color: SpotifyColors.accent,
                     ),
                   )
                 : _error != null
@@ -659,7 +659,7 @@ class _SearchTrackTile extends StatelessWidget {
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
           color: isSaved
-              ? SpotifyColors.orangeAccent
+              ? SpotifyColors.accent
               : SpotifyColors.textSecondary,
         ),
       ),
@@ -673,8 +673,8 @@ class _SearchTrackTile extends StatelessWidget {
               ? Icons.check_circle_rounded
               : Icons.add_circle_outline_rounded,
           color: isSaved
-              ? SpotifyColors.spotifyGreen
-              : SpotifyColors.orangeAccent,
+              ? SpotifyColors.accent
+              : SpotifyColors.accent,
         ),
       ),
     );
@@ -833,24 +833,24 @@ class _AudioSearchModalState extends State<_AudioSearchModal> {
               height: 78 + (_isRecording ? _level * 26 : 0),
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: SpotifyColors.orangeAccent.withValues(
+                color: SpotifyColors.accent.withValues(
                   alpha: _isRecording ? 0.24 : 0.14,
                 ),
-                border: Border.all(color: SpotifyColors.orangeAccent, width: 2),
+                border: Border.all(color: SpotifyColors.accent, width: 2),
               ),
               child: _isIdentifying
                   ? Padding(
                       padding: const EdgeInsets.all(22),
                       child: CircularProgressIndicator(
                         strokeWidth: 3,
-                        color: SpotifyColors.orangeAccent,
+                        color: SpotifyColors.accent,
                       ),
                     )
                   : Icon(
                       _error != null
                           ? Icons.mic_off_rounded
                           : Icons.graphic_eq_rounded,
-                      color: SpotifyColors.orangeAccent,
+                      color: SpotifyColors.accent,
                       size: 36,
                     ),
             ),
@@ -900,7 +900,7 @@ class _AudioSearchModalState extends State<_AudioSearchModal> {
                 if (_isRecording)
                   FilledButton.icon(
                     style: FilledButton.styleFrom(
-                      backgroundColor: SpotifyColors.orangeAccent,
+                      backgroundColor: SpotifyColors.accent,
                       foregroundColor: SpotifyColors.onAccent,
                     ),
                     onPressed: _secondsLeft <= (_maxListenSeconds - 3)
@@ -912,7 +912,7 @@ class _AudioSearchModalState extends State<_AudioSearchModal> {
                 else if (!_isIdentifying)
                   FilledButton.icon(
                     style: FilledButton.styleFrom(
-                      backgroundColor: SpotifyColors.orangeAccent,
+                      backgroundColor: SpotifyColors.accent,
                       foregroundColor: SpotifyColors.onAccent,
                     ),
                     onPressed: _beginListening,

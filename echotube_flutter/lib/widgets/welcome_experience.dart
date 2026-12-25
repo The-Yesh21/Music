@@ -427,7 +427,7 @@ class _WelcomeMeter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final reveal = const Interval(.36, .62).transform(t);
     final paint = Paint()
-      ..color = SpotifyColors.orangeAccent.withValues(alpha: reveal)
+      ..color = SpotifyColors.accent.withValues(alpha: reveal)
       ..strokeWidth = 2.5
       ..strokeCap = StrokeCap.round;
     for (var i = 0; i < 5; i++) {

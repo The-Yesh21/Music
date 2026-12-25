@@ -275,7 +275,7 @@ class _ArtistAlbumScreenState extends State<ArtistAlbumScreen> {
                       Expanded(
                         child: FilledButton.icon(
                           style: FilledButton.styleFrom(
-                            backgroundColor: SpotifyColors.spotifyGreen,
+                            backgroundColor: SpotifyColors.accent,
                             foregroundColor: SpotifyColors.onAccent,
                             padding: const EdgeInsets.symmetric(vertical: 12),
                           ),
@@ -355,7 +355,7 @@ class _ArtistAlbumScreenState extends State<ArtistAlbumScreen> {
                         height: 24,
                         child: CircularProgressIndicator(
                           strokeWidth: 2.2,
-                          color: SpotifyColors.spotifyGreen,
+                          color: SpotifyColors.accent,
                         ),
                       ),
                     ),
@@ -514,7 +514,7 @@ class _LibraryArtistTile extends StatelessWidget {
         icon: Icon(
           song.isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
           color: song.isLiked
-              ? SpotifyColors.spotifyGreen
+              ? SpotifyColors.accent
               : SpotifyColors.textSecondary,
         ),
       ),

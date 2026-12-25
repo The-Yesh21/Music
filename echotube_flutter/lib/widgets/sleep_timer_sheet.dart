@@ -92,7 +92,7 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
                     Icon(
                       Icons.snooze_rounded,
                       color: snap.isActive
-                          ? SpotifyColors.orangeAccent
+                          ? SpotifyColors.accent
                           : SpotifyColors.textSecondary,
                       size: 22,
                     ),
@@ -114,7 +114,7 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
                           vertical: 4,
                         ),
                         decoration: BoxDecoration(
-                          color: SpotifyColors.orangeAccent
+                          color: SpotifyColors.accent
                               .withValues(alpha: 0.16),
                           borderRadius: BorderRadius.circular(12),
                         ),
@@ -125,7 +125,7 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
                                   ? snap.shortBadge
                                   : snap.mode.label,
                           style: TextStyle(
-                            color: SpotifyColors.orangeAccent,
+                            color: SpotifyColors.accent,
                             fontSize: 11.5,
                             fontWeight: FontWeight.w700,
                           ),
@@ -163,7 +163,7 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
                             padding: const EdgeInsets.symmetric(vertical: 9),
                             decoration: BoxDecoration(
                               color: selected
-                                  ? SpotifyColors.orangeAccent
+                                  ? SpotifyColors.accent
                                   : Colors.transparent,
                               borderRadius: BorderRadius.circular(9),
                             ),
@@ -212,13 +212,13 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
                             padding: const EdgeInsets.symmetric(vertical: 11),
                             decoration: BoxDecoration(
                               color: selected
-                                  ? SpotifyColors.orangeAccent
+                                  ? SpotifyColors.accent
                                       .withValues(alpha: 0.16)
                                   : SpotifyColors.elevated,
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(
                                 color: selected
-                                    ? SpotifyColors.orangeAccent
+                                    ? SpotifyColors.accent
                                         .withValues(alpha: 0.75)
                                     : SpotifyColors.divider,
                               ),
@@ -230,7 +230,7 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
                                 fontSize: 13,
                                 fontWeight: FontWeight.w700,
                                 color: selected
-                                    ? SpotifyColors.orangeAccent
+                                    ? SpotifyColors.accent
                                     : SpotifyColors.textPrimary,
                               ),
                             ),
@@ -249,11 +249,11 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
                     ),
                     decoration: BoxDecoration(
                       color:
-                          SpotifyColors.orangeAccent.withValues(alpha: 0.12),
+                          SpotifyColors.accent.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(
                         color:
-                            SpotifyColors.orangeAccent.withValues(alpha: 0.4),
+                            SpotifyColors.accent.withValues(alpha: 0.4),
                       ),
                     ),
                     child: Row(
@@ -263,7 +263,7 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
                               ? Icons.volume_down_rounded
                               : Icons.timer_outlined,
                           size: 18,
-                          color: SpotifyColors.orangeAccent,
+                          color: SpotifyColors.accent,
                         ),
                         const SizedBox(width: 8),
                         Expanded(
@@ -293,7 +293,7 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
                             child: Text(
                               '+5m',
                               style: TextStyle(
-                                color: SpotifyColors.orangeAccent,
+                                color: SpotifyColors.accent,
                                 fontWeight: FontWeight.w700,
                                 fontSize: 12,
                               ),
@@ -339,8 +339,8 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
                                 : Icons.insights_rounded,
                             size: 18,
                             color: snap.hasUsageAccess
-                                ? SpotifyColors.spotifyGreen
-                                : SpotifyColors.orangeAccent,
+                                ? SpotifyColors.accent
+                                : SpotifyColors.accent,
                           ),
                           const SizedBox(width: 8),
                           Expanded(
@@ -389,19 +389,19 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet>
                             icon: Icon(
                               Icons.settings_outlined,
                               size: 16,
-                              color: SpotifyColors.orangeAccent,
+                              color: SpotifyColors.accent,
                             ),
                             label: Text(
                               'Allow Usage Access',
                               style: TextStyle(
-                                color: SpotifyColors.orangeAccent,
+                                color: SpotifyColors.accent,
                                 fontWeight: FontWeight.w700,
                                 fontSize: 12.5,
                               ),
                             ),
                             style: OutlinedButton.styleFrom(
                               side: BorderSide(
-                                color: SpotifyColors.orangeAccent
+                                color: SpotifyColors.accent
                                     .withValues(alpha: 0.65),
                               ),
                               shape: RoundedRectangleBorder(

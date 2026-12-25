@@ -197,7 +197,7 @@ class MiniPlayer extends StatelessWidget {
                                         key: ValueKey(song.isLiked),
                                         size: 21,
                                         color: song.isLiked
-                                            ? SpotifyColors.orangeAccent
+                                            ? SpotifyColors.accent
                                             : SpotifyColors.textSecondary,
                                       ),
                                     ),
@@ -268,7 +268,7 @@ class MiniPlayer extends StatelessWidget {
                                               : 0,
                                           backgroundColor:
                                               SpotifyColors.divider,
-                                          color: SpotifyColors.orangeAccent,
+                                          color: SpotifyColors.accent,
                                         );
                                       },
                                     ),
@@ -383,7 +383,7 @@ class _PlaybackMeterState extends State<PlaybackMeter>
                   margin: const EdgeInsets.only(right: 2),
                   decoration: BoxDecoration(
                     color: widget.playing
-                        ? SpotifyColors.orangeAccent
+                        ? SpotifyColors.accent
                         : SpotifyColors.textSecondary,
                     borderRadius: BorderRadius.circular(2),
                   ),

@@ -33,7 +33,7 @@ class HomeScreen extends StatelessWidget {
       builder: (context, _) {
         if (controller.isLoading) {
           return Center(
-            child: CircularProgressIndicator(color: SpotifyColors.spotifyGreen),
+            child: CircularProgressIndicator(color: SpotifyColors.accent),
           );
         }
 
@@ -122,7 +122,7 @@ class HomeScreen extends StatelessWidget {
                 delegate: SliverChildListDelegate([
                   _QuickPickTile(
                     title: 'Liked Songs',
-                    accent: SpotifyColors.orangeAccent,
+                    accent: SpotifyColors.accent,
                     icon: Icons.favorite_rounded,
                     songs: controller.likedSongs,
                     onTap: () => controller.playLiked(shuffle: true),
@@ -314,12 +314,12 @@ class HomeScreen extends StatelessWidget {
                                 height: 16,
                                 child: CircularProgressIndicator(
                                   strokeWidth: 2,
-                                  color: SpotifyColors.orangeAccent,
+                                  color: SpotifyColors.accent,
                                 ),
                               )
                             : Icon(
                                 Icons.refresh_rounded,
-                                color: SpotifyColors.orangeAccent,
+                                color: SpotifyColors.accent,
                               ),
                         tooltip: 'Refresh Discoveries',
                       ),
@@ -399,7 +399,7 @@ class HomeScreen extends StatelessWidget {
                                     child: Icon(
                                       Icons.add_rounded,
                                       size: 18,
-                                      color: SpotifyColors.orangeAccent,
+                                      color: SpotifyColors.accent,
                                     ),
                                   ),
                                 ),
@@ -989,7 +989,7 @@ class _ImportAction extends StatelessWidget {
                 Icon(
                   Icons.arrow_outward_rounded,
                   size: 19,
-                  color: SpotifyColors.orangeAccent,
+                  color: SpotifyColors.accent,
                 ),
               ],
             ),

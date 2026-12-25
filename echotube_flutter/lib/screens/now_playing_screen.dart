@@ -279,7 +279,7 @@ class _TopBar extends StatelessWidget {
                                 : Icons.radio_button_off,
                             size: 18,
                             color: q == quality
-                                ? SpotifyColors.spotifyGreen
+                                ? SpotifyColors.accent
                                 : SpotifyColors.textSecondary,
                           ),
                           const SizedBox(width: 10),
@@ -327,7 +327,7 @@ class _TopBar extends StatelessWidget {
             final snap = controller.sleepTimer.snapshot;
             final highlighted = snap.isCountingDown || snap.isFadingOut;
             final accentColor = highlighted
-                ? SpotifyColors.orangeAccent
+                ? SpotifyColors.accent
                 : snap.isActive
                 ? SpotifyColors.textPrimary
                 : SpotifyColors.textSecondary;
@@ -355,12 +355,12 @@ class _TopBar extends StatelessWidget {
                   ),
                   decoration: BoxDecoration(
                     color: highlighted
-                        ? SpotifyColors.orangeAccent.withValues(alpha: 0.16)
+                        ? SpotifyColors.accent.withValues(alpha: 0.16)
                         : SpotifyColors.elevated.withValues(alpha: 0.85),
                     borderRadius: BorderRadius.circular(16),
                     border: Border.all(
                       color: highlighted
-                          ? SpotifyColors.orangeAccent.withValues(alpha: 0.65)
+                          ? SpotifyColors.accent.withValues(alpha: 0.65)
                           : SpotifyColors.divider,
                     ),
                   ),
@@ -492,7 +492,7 @@ class _AlbumArtworkState extends State<_AlbumArtwork> {
     final plays = widget.song.playCount;
     final badgeText = plays == 1 ? 'Played 1×' : 'Played $plays×';
     final badgeColor = widget.frequency.isCapped
-        ? SpotifyColors.orangeAccent
+        ? SpotifyColors.accent
         : Colors.white;
 
     return Stack(
@@ -537,8 +537,8 @@ class _AlbumArtworkState extends State<_AlbumArtwork> {
     final song = widget.song;
     final freq = widget.frequency;
     final guardColor = freq.isCapped
-        ? SpotifyColors.orangeAccent
-        : SpotifyColors.spotifyGreen;
+        ? SpotifyColors.accent
+        : SpotifyColors.accent;
     final usedRatio = (freq.recent24hPlays / freq.maxRepeatsPerWindow).clamp(
       0.0,
       1.0,
@@ -759,7 +759,7 @@ class _TrackHeader extends StatelessWidget {
               icon: Icon(
                 song.isLiked ? Icons.favorite : Icons.favorite_border,
                 color: song.isLiked
-                    ? SpotifyColors.spotifyGreen
+                    ? SpotifyColors.accent
                     : SpotifyColors.textPrimary,
                 size: 28,
               ),
@@ -967,7 +967,7 @@ class _PlaybackControls extends StatelessWidget {
               icon: Icon(
                 Icons.shuffle_rounded,
                 color: isShuffle
-                    ? SpotifyColors.spotifyGreen
+                    ? SpotifyColors.accent
                     : SpotifyColors.textSecondary,
                 size: 24,
               ),
@@ -1052,7 +1052,7 @@ class _PlaybackControls extends StatelessWidget {
               icon: Icon(
                 Icons.all_inclusive_rounded,
                 color: isAutoplay
-                    ? SpotifyColors.spotifyGreen
+                    ? SpotifyColors.accent
                     : SpotifyColors.textSecondary,
                 size: 24,
               ),
@@ -1092,7 +1092,7 @@ class _BottomActions extends StatelessWidget {
                 child: CircularProgressIndicator(
                   value: downloadProgress! > 0 ? downloadProgress : null,
                   strokeWidth: 2.5,
-                  color: SpotifyColors.spotifyGreen,
+                  color: SpotifyColors.accent,
                 ),
               ),
             ),
@@ -1111,7 +1111,7 @@ class _BottomActions extends StatelessWidget {
                   ? Icons.download_done_rounded
                   : Icons.download_for_offline_outlined,
               color: song.isDownloaded
-                  ? SpotifyColors.spotifyGreen
+                  ? SpotifyColors.accent
                   : SpotifyColors.textSecondary,
             ),
             tooltip: song.isDownloaded ? 'Remove offline download' : 'Download',
@@ -1155,7 +1155,7 @@ class _BottomActions extends StatelessWidget {
               tooltip: 'Equalizer · ${preset.shortLabel}',
               onPressed: () => showEqPresetSheet(context, controller),
               color: active
-                  ? SpotifyColors.orangeAccent
+                  ? SpotifyColors.accent
                   : SpotifyColors.textSecondary,
               icon: const Icon(Icons.tune_rounded),
             );
@@ -1166,7 +1166,7 @@ class _BottomActions extends StatelessWidget {
           icon: Icon(
             Icons.battery_saver_rounded,
             color: controller.isBatterySaver
-                ? SpotifyColors.spotifyGreen
+                ? SpotifyColors.accent
                 : SpotifyColors.textSecondary,
           ),
           tooltip: 'OLED Battery Saver',
@@ -1248,7 +1248,7 @@ class _BottomActions extends StatelessWidget {
                                         ? Icons.graphic_eq_rounded
                                         : Icons.music_note_rounded,
                                     color: isCurrent
-                                        ? SpotifyColors.spotifyGreen
+                                        ? SpotifyColors.accent
                                         : SpotifyColors.textSecondary,
                                   ),
                                   title: Text(
@@ -1257,7 +1257,7 @@ class _BottomActions extends StatelessWidget {
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       color: isCurrent
-                                          ? SpotifyColors.spotifyGreen
+                                          ? SpotifyColors.accent
                                           : SpotifyColors.textPrimary,
                                       fontWeight: isCurrent
                                           ? FontWeight.w700

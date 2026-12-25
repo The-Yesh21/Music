@@ -525,7 +525,7 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                         child: ListTile(
                           leading: Icon(
                             Icons.album_outlined,
-                            color: SpotifyColors.orangeAccent,
+                            color: SpotifyColors.accent,
                           ),
                           title: Text(
                             'Essential Classics',
@@ -651,7 +651,7 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                               Expanded(
                                 child: FilledButton.icon(
                                   style: FilledButton.styleFrom(
-                                    backgroundColor: SpotifyColors.orangeAccent,
+                                    backgroundColor: SpotifyColors.accent,
                                     foregroundColor: SpotifyColors.onAccent,
                                   ),
                                   onPressed: () {
@@ -721,14 +721,14 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                       alignment: Alignment.center,
                       child: Icon(
                         Icons.cloud_done_rounded,
-                        color: SpotifyColors.orangeAccent,
+                        color: SpotifyColors.accent,
                       ),
                     ),
                     title: Text(file.displayTitle),
                     subtitle: Text(
                       'Full Audio · ${file.sizeLabel}',
                       style: TextStyle(
-                        color: SpotifyColors.orangeAccent,
+                        color: SpotifyColors.accent,
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
                       ),
@@ -771,7 +771,7 @@ class _PeacefulMusicScreenState extends State<PeacefulMusicScreen> {
                       ? Text(
                           'Full Audio in Drive · ${driveMatch.sizeLabel}',
                           style: TextStyle(
-                            color: SpotifyColors.orangeAccent,
+                            color: SpotifyColors.accent,
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
                           ),

@@ -113,7 +113,7 @@ class _DockDestinationState extends State<_DockDestination> {
   Widget build(BuildContext context) {
     final item = widget.item;
     final color = item.isActive
-        ? SpotifyColors.orangeAccent
+        ? SpotifyColors.accent
         : SpotifyColors.textSecondary;
     return Semantics(
       button: true,

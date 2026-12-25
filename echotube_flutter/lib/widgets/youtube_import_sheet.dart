@@ -259,7 +259,7 @@ class _YouTubeImportSheetState extends State<_YouTubeImportSheet> {
                               contentPadding: EdgeInsets.zero,
                               leading: Icon(
                                 Icons.check_circle_outline_rounded,
-                                color: SpotifyColors.orangeAccent,
+                                color: SpotifyColors.accent,
                               ),
                               title: Text(
                                 added > 0

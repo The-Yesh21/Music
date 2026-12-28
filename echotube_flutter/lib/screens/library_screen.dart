@@ -4,6 +4,7 @@ import '../models/song.dart';
 import '../state/app_controller.dart';
 import '../theme/spotify_theme.dart';
 import '../widgets/album_art.dart';
+import '../widgets/folio_library_shelf.dart';
 import '../widgets/music_ui.dart';
 import '../widgets/youtube_import_sheet.dart';
 
@@ -29,6 +30,7 @@ class LibraryScreen extends StatefulWidget {
 class _LibraryScreenState extends State<LibraryScreen> {
   _LibraryFilter _selectedFilter = _LibraryFilter.all;
   bool _isBatchDownloading = false;
+  bool _isFolioView = true;
 
   List<Song> _filteredSongs() {
     switch (_selectedFilter) {
@@ -85,12 +87,65 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
+  _LibraryFilter _filterFromLabel(String label) {
+    for (final filter in _LibraryFilter.values) {
+      if (_filterLabel(filter) == label) return filter;
+    }
+    return _LibraryFilter.all;
+  }
+
+  Future<void> _removeSongWithUndo(BuildContext context, Song song) async {
+    final messenger = ScaffoldMessenger.of(context);
+    await widget.controller.removeSong(song);
+    if (!messenger.mounted) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('Removed "${song.title}" from your library'),
+          action: SnackBarAction(
+            label: 'UNDO',
+            onPressed: () => widget.controller.restoreSong(song),
+          ),
+        ),
+      );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: widget.controller,
       builder: (context, _) {
         final filtered = _filteredSongs();
+
+        if (_isFolioView) {
+          return FolioLibraryShelf(
+            songs: filtered,
+            filters: _LibraryFilter.values.map(_filterLabel).toList(),
+            selectedFilter: _filterLabel(_selectedFilter),
+            onSelectFilter: (label) =>
+                setState(() => _selectedFilter = _filterFromLabel(label)),
+            onPlaySong: (song, queue) =>
+                widget.controller.playSong(song, queue: queue),
+            onToggleLike: widget.controller.toggleLike,
+            onDownloadSong: (song) {
+              if (song.isDownloaded) {
+                widget.controller.deleteDownload(song);
+              } else {
+                widget.controller.downloadSong(song);
+              }
+            },
+            onRemoveSong: (song) => _removeSongWithUndo(context, song),
+            onShuffle: () =>
+                widget.controller.playSongsList(filtered, shuffle: true),
+            onImportPlaylist: () =>
+                showYouTubeImportSheet(context, widget.controller),
+            onSwitchToList: () => setState(() => _isFolioView = false),
+            currentSongKey:
+                widget.controller.audioHandler.currentSongNotifier.value?.songKey,
+            wordmark: 'Folio',
+          );
+        }
 
         return SafeArea(
           bottom: false,
@@ -107,6 +162,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           style: Theme.of(context).textTheme.headlineSmall,
                         ),
                       ),
+                      RoundAction(
+                        icon: Icons.view_carousel_rounded,
+                        label: '3D Folio view',
+                        onTap: () => setState(() => _isFolioView = true),
+                      ),
+                      const SizedBox(width: 8),
                       RoundAction(
                         icon: Icons.playlist_add_rounded,
                         label: 'Import YouTube Playlist',

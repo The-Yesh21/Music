@@ -18,12 +18,13 @@ class _SleeveSpring {
   double vz = 0.0;
 }
 
-/// Pure-black 3D rising-row shelf for browsing every added song.
+/// Theme-matched 3D sleeve shelf for browsing every added song.
 ///
-/// Sleeves render with perspective depth (`rotateY(0.32)`), a darkened spine
-/// strip, a cream lined top edge (`#EFE7D6`), and real song artwork. The entire
-/// diagonal row scrolls continuously with momentum inertia so libraries of any
-/// size can be browsed smoothly at 60/120fps.
+/// Pairs an editorial Spotlight card at the top (showing full artwork, title,
+/// artist, metadata pills, and quick actions) with a continuously scrollable
+/// 3D perspective sleeve row below. Spine colors adapt to each cover's sampled
+/// palette via [ArtworkTint] so the shelf feels rich and cohesive in both light
+/// and dark themes.
 class FolioLibraryShelf extends StatefulWidget {
   const FolioLibraryShelf({
     super.key,
@@ -64,7 +65,7 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
   static const double _springC = 12.5;
   static const int _subSteps = 4;
   static const double _maxDt = 0.05;
-  static const double _introHiddenY = -1.8;
+  static const double _introHiddenY = -1.15;
   static const double _flingDecay = 5.0;
 
   late final Ticker _ticker;
@@ -79,19 +80,24 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
   bool _isTickerEnabled = true;
   bool _hasInitializedTickerMode = false;
 
-  /// Continuous scroll position in sleeve-index units (`0` = front/newest).
+  /// Continuous scroll position in sleeve-index units (`0` = newest/front).
   double _scrollOffset = 0.0;
   double _scrollVelocity = 0.0;
+  double? _snapTargetOffset;
   bool _isDragging = false;
-  double _lastStepX = 60.0;
+  double _lastStepX = 64.0;
 
   Offset? _pointerPos;
   bool _idleWaveActive = false;
   Timer? _idleTimer;
-  int? _focusedIndex;
 
   double get _maxScrollOffset =>
       widget.songs.length <= 1 ? 0.0 : (widget.songs.length - 1).toDouble();
+
+  int get _activeIndex {
+    if (widget.songs.isEmpty) return 0;
+    return _scrollOffset.round().clamp(0, widget.songs.length - 1);
+  }
 
   @override
   void initState() {
@@ -119,6 +125,7 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
       _idleWaveActive = false;
       _pointerPos = null;
       _scrollVelocity = 0.0;
+      _snapTargetOffset = null;
       if (_ticker.isActive) {
         _ticker.stop();
       }
@@ -135,12 +142,12 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
     if (filterChanged) {
       _scrollOffset = 0.0;
       _scrollVelocity = 0.0;
-      _focusedIndex = null;
+      _snapTargetOffset = null;
       _resetSpringsForIntro(startTicker: _isTickerEnabled);
     } else if (lengthChanged) {
       _scrollOffset = _scrollOffset.clamp(0.0, _maxScrollOffset);
-      if (_focusedIndex != null && _focusedIndex! >= widget.songs.length) {
-        _focusedIndex = null;
+      if (_snapTargetOffset != null) {
+        _snapTargetOffset = _snapTargetOffset!.clamp(0.0, _maxScrollOffset);
       }
       _springs.removeWhere((index, _) => index >= widget.songs.length);
       if (_isTickerEnabled) {
@@ -215,6 +222,7 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
   void _handleDragStart(DragStartDetails details) {
     _isDragging = true;
     _scrollVelocity = 0.0;
+    _snapTargetOffset = null;
     _idleWaveActive = false;
     _idleTimer?.cancel();
     _pointerPos = details.localPosition;
@@ -224,8 +232,8 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
   void _handleDragUpdate(DragUpdateDetails details) {
     if (widget.songs.length <= 1) return;
     final step = math.max(24.0, _lastStepX);
-    // Row runs from bottom-right (index 0) off to the left (higher indices),
-    // so dragging RIGHT pulls older/left sleeves onto the screen.
+    // Older sleeves trail diagonally to the left, so dragging RIGHT pulls them
+    // into the centered spotlight; dragging LEFT returns toward the newest.
     final nextOffset = (_scrollOffset + details.delta.dx / step)
         .clamp(0.0, _maxScrollOffset);
     _pointerPos = details.localPosition;
@@ -241,7 +249,7 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
     final step = math.max(24.0, _lastStepX);
     final rawVel = details.velocity.pixelsPerSecond.dx / step;
     _scrollVelocity = rawVel.clamp(-18.0, 18.0);
-    if (_scrollVelocity.abs() < 0.05) {
+    if (_scrollVelocity.abs() < 0.08) {
       _scrollVelocity = 0.0;
     }
     _startTickerIfNeeded();
@@ -257,6 +265,7 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
         (_scrollOffset + delta / (step * 1.4)).clamp(0.0, _maxScrollOffset);
     if (nextOffset != _scrollOffset) {
       _scrollVelocity = 0.0;
+      _snapTargetOffset = null;
       _idleWaveActive = false;
       _idleTimer?.cancel();
       setState(() => _scrollOffset = nextOffset);
@@ -292,6 +301,10 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
           ..z = 0.0
           ..vz = 0.0;
       }
+      if (_snapTargetOffset != null) {
+        _scrollOffset = _snapTargetOffset!;
+        _snapTargetOffset = null;
+      }
       _scrollVelocity = 0.0;
       _introSettled = true;
       setState(() {});
@@ -301,8 +314,18 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
 
     var anyMoving = _idleWaveActive || _pointerPos != null || _isDragging;
 
-    // Integrate momentum scroll inertia.
-    if (!_isDragging && _scrollVelocity.abs() >= 0.02) {
+    // Smooth snap-to-sleeve when the user taps an off-center cover.
+    if (!_isDragging && _snapTargetOffset != null) {
+      final diff = _snapTargetOffset! - _scrollOffset;
+      if (diff.abs() < 0.015) {
+        _scrollOffset = _snapTargetOffset!;
+        _snapTargetOffset = null;
+      } else {
+        _scrollOffset += diff * (1.0 - math.exp(-10.0 * dt));
+        anyMoving = true;
+      }
+    } else if (!_isDragging && _scrollVelocity.abs() >= 0.02) {
+      // Integrate momentum scroll inertia.
       final nextOffset = (_scrollOffset + _scrollVelocity * dt)
           .clamp(0.0, _maxScrollOffset);
       if (nextOffset == _scrollOffset) {
@@ -319,7 +342,7 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
     }
 
     final size = context.size ?? const Size(390, 720);
-    final spread = math.max(size.width, size.height) * 0.135;
+    final spread = math.max(size.width, size.height) * 0.14;
     final spreadSq = math.max(1.0, spread * spread);
 
     final activeKeys = _projectedCenters.keys.toList()..sort();
@@ -336,33 +359,34 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
     final h = dt / _subSteps;
     final introTime = _elapsedSec - _introOriginSec;
     final duringIntro = !_introSettled;
+    final activeIdx = _activeIndex;
 
     // Animate sleeves currently near the viewport.
-    final minAnim = math.max(0, _scrollOffset.floor() - 2);
-    final maxAnim = math.min(total - 1, _scrollOffset.ceil() + 14);
+    final minAnim = math.max(0, _scrollOffset.floor() - 3);
+    final maxAnim = math.min(total - 1, _scrollOffset.ceil() + 10);
     for (var i = minAnim; i <= maxAnim; i++) {
       final spring = _springFor(i, duringIntro: duringIntro);
-      final isFocused = _focusedIndex == i;
-      final relIntro = (i - minAnim).clamp(0, 14);
+      final relIntro = (i - minAnim).clamp(0, 10);
 
       double targetY;
       double targetZ;
-      if (duringIntro && introTime <= 0.08 + (12 - relIntro).clamp(0, 12) * 0.022) {
+      if (duringIntro &&
+          introTime <= 0.06 + (10 - relIntro).clamp(0, 10) * 0.02) {
         targetY = _introHiddenY;
         targetZ = 0.0;
         anyMoving = true;
       } else {
-        var lift = isFocused ? 0.72 : 0.0;
+        var lift = (i == activeIdx && !_isDragging) ? 0.34 : 0.0;
         final center = _projectedCenters[i];
         if (activeCursor != null && center != null) {
           final dx = center.dx - activeCursor.dx;
           final dy = (center.dy - activeCursor.dy) * 0.55;
           final influence = math.exp(-(dx * dx + dy * dy) / spreadSq);
-          final waveLift = (_isDragging ? 0.42 : 0.68) * influence;
+          final waveLift = (_isDragging ? 0.32 : 0.58) * influence;
           if (waveLift > lift) lift = waveLift;
         }
         targetY = lift;
-        targetZ = lift * 0.32;
+        targetZ = lift * 0.30;
       }
 
       for (var step = 0; step < _subSteps; step++) {
@@ -383,7 +407,6 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
       }
     }
 
-    // Prune distant spring states so huge libraries keep constant memory.
     if (_springs.length > 64) {
       _springs.removeWhere(
         (idx, _) => idx < minAnim - 12 || idx > maxAnim + 12,
@@ -405,18 +428,22 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
   void _handleSleeveTap(int index) {
     if (index < 0 || index >= widget.songs.length) return;
     final song = widget.songs[index];
-    if (_focusedIndex == index) {
+    if (_activeIndex == index && (_scrollOffset - index).abs() < 0.18) {
       widget.onPlaySong(song, widget.songs);
       return;
     }
-    setState(() => _focusedIndex = index);
+    _scrollVelocity = 0.0;
+    _idleWaveActive = false;
+    _idleTimer?.cancel();
+    _snapTargetOffset = index.toDouble();
     _startTickerIfNeeded();
   }
 
   void _scrubToFraction(double fraction) {
-    final target = (fraction.clamp(0.0, 1.0) * _maxScrollOffset);
+    final target = fraction.clamp(0.0, 1.0) * _maxScrollOffset;
     if ((target - _scrollOffset).abs() < 0.001) return;
     _scrollVelocity = 0.0;
+    _snapTargetOffset = null;
     _idleWaveActive = false;
     _idleTimer?.cancel();
     setState(() => _scrollOffset = target);
@@ -426,133 +453,181 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
   @override
   Widget build(BuildContext context) {
     final songs = widget.songs;
-    final focusedSong =
-        (_focusedIndex != null &&
-                _focusedIndex! >= 0 &&
-                _focusedIndex! < songs.length)
-            ? songs[_focusedIndex!]
-            : null;
     final total = songs.length;
+    final activeIdx = _activeIndex;
+    final activeSong = songs.isEmpty ? null : songs[activeIdx];
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = SpotifyColors.scaffoldBackground;
 
     return ColoredBox(
-      color: Colors.black,
+      color: bgColor,
       child: SafeArea(
         bottom: false,
         child: LayoutBuilder(
           builder: (context, bounds) {
-            final width = bounds.maxWidth;
-            final height = bounds.maxHeight;
-            final isPhone = width <= 760;
+            final ultraCompact = bounds.maxHeight < 320;
+            final compactHeight = bounds.maxHeight < 460;
+            final horizontalPad = bounds.maxWidth <= 760 ? 20.0 : 32.0;
 
             return Stack(
               children: [
-                // Scrollable 3D diagonal sleeve stage (interactive across full canvas).
-                if (songs.isEmpty)
-                  const Positioned.fill(
-                    child: IgnorePointer(
-                      child: Center(
-                        child: Text(
-                          'No songs in this view yet',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: Color(0xFFB3B3B3)),
-                        ),
-                      ),
-                    ),
-                  )
-                else
+                // Subtle ambient artwork glow behind the Spotlight & shelf.
+                if (activeSong != null)
                   Positioned.fill(
-                    child: Listener(
-                      behavior: HitTestBehavior.translucent,
-                      onPointerSignal: _handlePointerSignal,
-                      onPointerHover: (e) => _handlePointerMove(e.localPosition),
-                      onPointerCancel: (_) => _handlePointerEnd(),
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.translucent,
-                        onHorizontalDragStart: _handleDragStart,
-                        onHorizontalDragUpdate: _handleDragUpdate,
-                        onHorizontalDragEnd: _handleDragEnd,
-                        child: _buildDiagonalSleeves(
-                          songs: songs,
-                          width: width,
-                          height: height,
-                          isPhone: isPhone,
+                    child: IgnorePointer(
+                      child: ArtworkTint(
+                        url: activeSong.imageUrl,
+                        fallback: moodColor(activeSong.category),
+                        builder: (context, tint) => DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                tint.withValues(alpha: isDark ? 0.24 : 0.16),
+                                bgColor.withValues(alpha: 0.0),
+                                bgColor,
+                              ],
+                              stops: const [0.0, 0.56, 1.0],
+                            ),
+                          ),
                         ),
                       ),
                     ),
                   ),
 
-                // Compact top bar + filter row cleanly stacked with zero overlap.
-                Positioned(
-                  left: isPhone ? 16 : 32,
-                  right: isPhone ? 16 : 32,
-                  top: 8,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _ShelfTopBar(
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        horizontalPad,
+                        compactHeight ? 6 : 10,
+                        horizontalPad,
+                        compactHeight ? 4 : 8,
+                      ),
+                      child: _ShelfTopBar(
                         songCount: total,
                         onImport: widget.onImportPlaylist,
                         onSwitchToList: widget.onSwitchToList,
                         onShuffle: widget.onShuffle,
                       ),
-                      const SizedBox(height: 12),
-                      Wrap(
-                        alignment: WrapAlignment.center,
-                        spacing: isPhone ? 14 : 22,
-                        runSpacing: 6,
+                    ),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      padding: EdgeInsets.symmetric(horizontal: horizontalPad),
+                      child: Row(
                         children: [
                           for (final label in widget.filters)
-                            _ShelfFilterLink(
-                              label: label,
-                              selected: label == widget.selectedFilter,
-                              onTap: () => widget.onSelectFilter(label),
+                            Padding(
+                              padding: const EdgeInsets.only(right: 7),
+                              child: ChoiceChip(
+                                label: Text(label),
+                                selected: label == widget.selectedFilter,
+                                showCheckmark: false,
+                                visualDensity: compactHeight
+                                    ? VisualDensity.compact
+                                    : VisualDensity.standard,
+                                onSelected: (_) => widget.onSelectFilter(label),
+                              ),
                             ),
                         ],
                       ),
+                    ),
+                    if (songs.isEmpty)
+                      Expanded(
+                        child: Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Text(
+                              'No songs in this view yet',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: SpotifyColors.textSecondary,
+                                fontSize: 15,
+                              ),
+                            ),
+                          ),
+                        ),
+                      )
+                    else ...[
+                      if (!ultraCompact) ...[
+                        if (!compactHeight) const SizedBox(height: 10),
+                        if (activeSong != null)
+                          Padding(
+                            padding: EdgeInsets.fromLTRB(
+                              horizontalPad,
+                              compactHeight ? 6 : 4,
+                              horizontalPad,
+                              compactHeight ? 4 : 8,
+                            ),
+                            child: _SpotlightCard(
+                              song: activeSong,
+                              compact:
+                                  compactHeight ||
+                                  MediaQuery.textScalerOf(context).scale(14) >
+                                      19,
+                              isCurrent:
+                                  widget.currentSongKey == activeSong.songKey,
+                              onPlay: () =>
+                                  widget.onPlaySong(activeSong, songs),
+                              onLike: () => widget.onToggleLike(activeSong),
+                              onDownload: () =>
+                                  widget.onDownloadSong(activeSong),
+                              onRemove: () => widget.onRemoveSong(activeSong),
+                            ),
+                          ),
+                      ],
+                      Expanded(
+                        child: LayoutBuilder(
+                          builder: (context, stageBounds) {
+                            return Listener(
+                              behavior: HitTestBehavior.translucent,
+                              onPointerSignal: _handlePointerSignal,
+                              onPointerHover: (e) =>
+                                  _handlePointerMove(e.localPosition),
+                              onPointerCancel: (_) => _handlePointerEnd(),
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.translucent,
+                                onHorizontalDragStart: _handleDragStart,
+                                onHorizontalDragUpdate: _handleDragUpdate,
+                                onHorizontalDragEnd: _handleDragEnd,
+                                child: ClipRect(
+                                  child: _buildDiagonalSleeves(
+                                    songs: songs,
+                                    width: stageBounds.maxWidth,
+                                    height: stageBounds.maxHeight,
+                                    isDark: isDark,
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      if (total > 1)
+                        Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            horizontalPad + 4,
+                            compactHeight ? 2 : 6,
+                            horizontalPad + 4,
+                            compactHeight ? 6 : 12,
+                          ),
+                          child: _ShelfScrollRail(
+                            progress: _maxScrollOffset == 0
+                                ? 0
+                                : (_scrollOffset / _maxScrollOffset).clamp(
+                                    0.0,
+                                    1.0,
+                                  ),
+                            current: activeIdx + 1,
+                            total: total,
+                            onScrub: _scrubToFraction,
+                          ),
+                        ),
                     ],
-                  ),
+                  ],
                 ),
-
-                // Minimal scroll rail when library has more than one song.
-                if (total > 1 && focusedSong == null)
-                  Positioned(
-                    left: isPhone ? 24 : 64,
-                    right: isPhone ? 24 : 64,
-                    bottom: 14,
-                    child: _ShelfScrollRail(
-                      progress: _maxScrollOffset == 0
-                          ? 0
-                          : (_scrollOffset / _maxScrollOffset).clamp(0.0, 1.0),
-                      current: (_scrollOffset.round() + 1).clamp(1, total),
-                      total: total,
-                      onScrub: _scrubToFraction,
-                    ),
-                  ),
-
-                // Floating caption & quick actions for the raised sleeve.
-                if (focusedSong != null)
-                  Positioned(
-                    left: 16,
-                    right: 16,
-                    bottom: 16,
-                    child: _FocusedSleeveCard(
-                      song: focusedSong,
-                      isPlayingCurrent:
-                          widget.currentSongKey == focusedSong.songKey,
-                      onPlay: () => widget.onPlaySong(focusedSong, songs),
-                      onLike: () => widget.onToggleLike(focusedSong),
-                      onDownload: () => widget.onDownloadSong(focusedSong),
-                      onRemove: () {
-                        setState(() => _focusedIndex = null);
-                        widget.onRemoveSong(focusedSong);
-                      },
-                      onClose: () {
-                        setState(() => _focusedIndex = null);
-                        _startTickerIfNeeded();
-                      },
-                    ),
-                  ),
               ],
             );
           },
@@ -565,29 +640,30 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
     required List<Song> songs,
     required double width,
     required double height,
-    required bool isPhone,
+    required bool isDark,
   }) {
-    final sleeveW = isPhone
-        ? (width * 0.36).clamp(112.0, 168.0)
-        : (math.min(width, height) * 0.25).clamp(138.0, 206.0);
-    final sleeveH = sleeveW * 1.48;
-    final spineW = (sleeveW * 0.14).clamp(12.0, 22.0);
-    final topEdgeH = (sleeveW * 0.055).clamp(6.0, 11.0);
+    if (height < 40 || width < 40) return const SizedBox.shrink();
 
-    // Front sleeve (index == _scrollOffset) anchors near bottom-right;
-    // higher indices trail diagonally up-left and scroll smoothly into view.
-    final stepX = isPhone ? sleeveW * 0.44 : sleeveW * 0.50;
-    final stepY = isPhone ? sleeveH * 0.065 : sleeveH * 0.085;
+    final isPhone = width <= 760;
+    final heightCap = (height * 0.72) / 1.38;
+    final widthCap = isPhone ? width * 0.38 : width * 0.24;
+    final sleeveW = math.min(heightCap, widthCap).clamp(64.0, 198.0);
+    final sleeveH = sleeveW * 1.36;
+    final spineW = (sleeveW * 0.13).clamp(8.0, 20.0);
+    final topEdgeH = (sleeveW * 0.052).clamp(4.0, 10.0);
+
+    // Anchor the active sleeve near horizontal center (slightly right so the
+    // receding left trail shows depth without clipping the active cover).
+    final stepX = sleeveW * (isPhone ? 0.50 : 0.56);
+    final stepY = sleeveH * 0.065;
     _lastStepX = stepX;
 
-    final originX = width - sleeveW * 1.08;
-    // Keep the front sleeve bottom cleanly above the bottom scroll rail.
-    final bottomClearance = isPhone ? 52.0 : 48.0;
-    final originY = math.max(
-      110.0,
-      height - sleeveH - topEdgeH - bottomClearance,
+    final originX = (width - sleeveW - spineW) * (isPhone ? 0.58 : 0.54);
+    final baselineY = ((height - sleeveH - topEdgeH) * 0.58).clamp(
+      8.0,
+      math.max(8.0, height - sleeveH - topEdgeH - 4.0),
     );
-    final liftPx = sleeveH * 0.34;
+    final liftPx = math.min(height * 0.14, sleeveH * 0.20);
 
     final minVisibleIdx = math.max(
       0,
@@ -600,9 +676,10 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
     );
 
     _projectedCenters.clear();
-
+    final activeIdx = _activeIndex;
     final children = <Widget>[];
-    // Render back-to-front so lower indices overlap higher indices cleanly.
+
+    // Render back-to-front so front/newer sleeves overlap rear sleeves cleanly.
     for (var i = maxVisibleIdx; i >= minVisibleIdx; i--) {
       final song = songs[i];
       final spring = _springs[i];
@@ -612,20 +689,24 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
 
       final rel = i - _scrollOffset;
       final baseLeft = originX - rel * stepX;
-      final baseTop = originY - rel * stepY;
+      final baseTop = baselineY - rel * stepY;
 
-      if (baseLeft + sleeveW + spineW < -80 || baseLeft > width + 80) {
+      if (baseLeft + sleeveW + spineW < -60 || baseLeft > width + 60) {
         continue;
       }
 
+      // Gently scale down distant sleeves to reinforce 3D perspective depth.
+      final depthScale = (1.0 - rel.abs() * 0.045).clamp(0.80, 1.0);
       final liftedTop = baseTop - yOffset * liftPx;
-      final scale = (1.0 + zOffset * 0.14).clamp(0.88, 1.18);
-      final tiltX = (-vy * 0.012).clamp(-0.22, 0.22);
-      final isFocused = _focusedIndex == i;
+      final scale = (depthScale * (1.0 + zOffset * 0.10)).clamp(0.76, 1.12);
+      final tiltX = (-vy * 0.012).clamp(-0.18, 0.18);
+      final isActive = i == activeIdx;
       final isCurrent = widget.currentSongKey == song.songKey;
 
-      _projectedCenters[i] =
-          Offset(baseLeft + sleeveW * 0.5, liftedTop + sleeveH * 0.45);
+      _projectedCenters[i] = Offset(
+        baseLeft + sleeveW * 0.5,
+        liftedTop + sleeveH * 0.45,
+      );
 
       children.add(
         Positioned(
@@ -636,7 +717,7 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
             alignment: Alignment.center,
             transform: Matrix4.identity()
               ..setEntry(3, 2, 0.0014)
-              ..rotateY(0.32)
+              ..rotateY(0.28)
               ..rotateX(tiltX)
               ..scaleByDouble(scale, scale, 1.0, 1.0),
             child: GestureDetector(
@@ -648,8 +729,9 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
                 height: sleeveH,
                 spineWidth: spineW,
                 topEdgeHeight: topEdgeH,
-                isFocused: isFocused,
+                isActive: isActive,
                 isCurrent: isCurrent,
+                isDark: isDark,
               ),
             ),
           ),
@@ -661,6 +743,273 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
   }
 }
 
+class _SpotlightCard extends StatelessWidget {
+  const _SpotlightCard({
+    required this.song,
+    required this.compact,
+    required this.isCurrent,
+    required this.onPlay,
+    required this.onLike,
+    required this.onDownload,
+    required this.onRemove,
+  });
+
+  final Song song;
+  final bool compact;
+  final bool isCurrent;
+  final VoidCallback onPlay;
+  final VoidCallback onLike;
+  final VoidCallback onDownload;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final artSize = compact ? 58.0 : (screenWidth < 410 ? 74.0 : 88.0);
+    final categoryAccent = moodColor(song.category);
+
+    return ArtworkTint(
+      url: song.imageUrl,
+      fallback: categoryAccent,
+      builder: (context, tint) => AnimatedContainer(
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 220),
+        padding: EdgeInsets.all(compact ? 10 : 12),
+        decoration: BoxDecoration(
+          color: ambientSurface(
+            tint,
+            SpotifyColors.surface,
+            strength: SpotifyColors.isDark ? 0.16 : 0.10,
+          ),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: isCurrent
+                ? SpotifyColors.accent.withValues(alpha: 0.65)
+                : SpotifyColors.divider,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(
+                alpha: SpotifyColors.isDark ? 0.34 : 0.07,
+              ),
+              blurRadius: 18,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            GestureDetector(
+              onTap: onPlay,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: SizedBox.square(
+                  dimension: artSize,
+                  child: AlbumArt(
+                    url: song.imageUrl,
+                    identity: song.songKey,
+                    accent: categoryAccent,
+                    decodeWidth: 280,
+                  ),
+                ),
+              ),
+            ),
+            SizedBox(width: compact ? 10 : 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    song.title,
+                    maxLines: compact ? 1 : 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'serif',
+                      fontSize: compact ? 16 : 19,
+                      fontWeight: FontWeight.w600,
+                      height: 1.12,
+                      color: SpotifyColors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    [
+                      song.artist,
+                      if (compact) song.category,
+                      if (compact && song.playCount > 0) '${song.playCount}×',
+                    ].join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: compact ? 12 : 13,
+                      color: SpotifyColors.textSecondary,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  if (!compact) ...[
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        _MetaPill(
+                          label: song.category,
+                          color: categoryAccent,
+                        ),
+                        if (song.playCount > 0)
+                          _MetaPill(label: '${song.playCount}×'),
+                        if (song.isDownloaded) const _MetaPill(label: 'Offline'),
+                      ],
+                    ),
+                  ],
+                  SizedBox(height: compact ? 6 : 8),
+                  Wrap(
+                    spacing: 2,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Material(
+                        color: SpotifyColors.accentFill,
+                        borderRadius: BorderRadius.circular(18),
+                        child: InkWell(
+                          onTap: onPlay,
+                          borderRadius: BorderRadius.circular(18),
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: compact ? 10 : 11,
+                              vertical: compact ? 4 : 5,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  isCurrent
+                                      ? Icons.graphic_eq_rounded
+                                      : Icons.play_arrow_rounded,
+                                  size: 16,
+                                  color: SpotifyColors.onFill,
+                                ),
+                                if (!compact) ...[
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    isCurrent ? 'Playing' : 'Play',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: SpotifyColors.onFill,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      _CompactAction(
+                        tooltip: song.isLiked ? 'Unlike' : 'Like',
+                        icon: song.isLiked
+                            ? Icons.favorite_rounded
+                            : Icons.favorite_border_rounded,
+                        color: song.isLiked
+                            ? SpotifyColors.accent
+                            : SpotifyColors.textSecondary,
+                        onPressed: onLike,
+                      ),
+                      _CompactAction(
+                        tooltip: song.isDownloaded ? 'Downloaded' : 'Download',
+                        icon: song.isDownloaded
+                            ? Icons.download_done_rounded
+                            : Icons.download_for_offline_outlined,
+                        color: song.isDownloaded
+                            ? SpotifyColors.accent
+                            : SpotifyColors.textSecondary,
+                        onPressed: onDownload,
+                      ),
+                      _CompactAction(
+                        tooltip: 'Remove from Library',
+                        icon: Icons.delete_outline_rounded,
+                        color: const Color(0xFFEF4444).withValues(alpha: 0.85),
+                        onPressed: onRemove,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MetaPill extends StatelessWidget {
+  const _MetaPill({required this.label, this.color});
+
+  final String label;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final tint = color ?? SpotifyColors.textSecondary;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: tint.withValues(alpha: SpotifyColors.isDark ? 0.18 : 0.14),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        child: Text(
+          label,
+          maxLines: 1,
+          style: TextStyle(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w600,
+            color: color != null
+                ? (SpotifyColors.isDark ? color : SpotifyColors.textPrimary)
+                : SpotifyColors.textSecondary,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CompactAction extends StatelessWidget {
+  const _CompactAction({
+    required this.tooltip,
+    required this.icon,
+    required this.color,
+    required this.onPressed,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final Color color;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox.square(
+      dimension: 32,
+      child: IconButton(
+        tooltip: tooltip,
+        visualDensity: VisualDensity.compact,
+        style: IconButton.styleFrom(
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          padding: EdgeInsets.zero,
+          minimumSize: const Size(32, 32),
+        ),
+        onPressed: onPressed,
+        icon: Icon(icon, size: 19, color: color),
+      ),
+    );
+  }
+}
+
 class _FolioSleeve3D extends StatelessWidget {
   const _FolioSleeve3D({
     required this.song,
@@ -668,8 +1017,9 @@ class _FolioSleeve3D extends StatelessWidget {
     required this.height,
     required this.spineWidth,
     required this.topEdgeHeight,
-    required this.isFocused,
+    required this.isActive,
     required this.isCurrent,
+    required this.isDark,
   });
 
   final Song song;
@@ -677,8 +1027,9 @@ class _FolioSleeve3D extends StatelessWidget {
   final double height;
   final double spineWidth;
   final double topEdgeHeight;
-  final bool isFocused;
+  final bool isActive;
   final bool isCurrent;
+  final bool isDark;
 
   Color _darken(Color c, double factor) => Color.fromARGB(
         255,
@@ -689,144 +1040,125 @@ class _FolioSleeve3D extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final baseAccent = moodColor(song.category);
-    final spineColor = _darken(baseAccent, 0.62);
+    final fallbackAccent = moodColor(song.category);
 
-    return SizedBox(
-      width: width + spineWidth,
-      height: height + topEdgeHeight,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          // Top cream page edge (#efe7d6 with subtle dark rules).
-          Positioned(
-            left: spineWidth * 0.45,
-            top: 0,
-            width: width,
-            height: topEdgeHeight,
-            child: const CustomPaint(painter: _PageEdgePainter()),
-          ),
-          // Left darkened spine with subtle clearcoat sheen.
-          Positioned(
-            left: 0,
-            top: topEdgeHeight,
-            width: spineWidth,
-            height: height,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: spineColor,
-                borderRadius: const BorderRadius.horizontal(
-                  left: Radius.circular(3),
-                ),
-                gradient: LinearGradient(
-                  begin: Alignment.centerLeft,
-                  end: Alignment.centerRight,
-                  colors: [
-                    spineColor,
-                    Color.lerp(spineColor, Colors.white, 0.14)!,
-                    _darken(spineColor, 0.72),
-                  ],
-                ),
+    return ArtworkTint(
+      url: song.imageUrl,
+      fallback: fallbackAccent,
+      builder: (context, tint) {
+        final spineColor = _darken(tint, isDark ? 0.62 : 0.72);
+        return SizedBox(
+          width: width + spineWidth,
+          height: height + topEdgeHeight,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              // Cream lined page top edge (#EFE7D6).
+              Positioned(
+                left: spineWidth * 0.45,
+                top: 0,
+                width: width,
+                height: topEdgeHeight,
+                child: const CustomPaint(painter: _PageEdgePainter()),
               ),
-            ),
-          ),
-          // Front hardcover artwork face.
-          Positioned(
-            left: spineWidth - 1,
-            top: topEdgeHeight,
-            width: width,
-            height: height,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: const BorderRadius.horizontal(
-                  right: Radius.circular(4),
-                ),
-                border: Border.all(
-                  color: isFocused
-                      ? Colors.white.withValues(alpha: 0.9)
-                      : isCurrent
-                          ? SpotifyColors.mint.withValues(alpha: 0.85)
-                          : Colors.white.withValues(alpha: 0.14),
-                  width: isFocused ? 1.5 : 0.8,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: isFocused ? 0.78 : 0.58),
-                    blurRadius: isFocused ? 24 : 14,
-                    offset: const Offset(-6, 10),
+              // Left spine colored to match the cover's own palette.
+              Positioned(
+                left: 0,
+                top: topEdgeHeight,
+                width: spineWidth,
+                height: height,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: spineColor,
+                    borderRadius: const BorderRadius.horizontal(
+                      left: Radius.circular(3),
+                    ),
+                    gradient: LinearGradient(
+                      begin: Alignment.centerLeft,
+                      end: Alignment.centerRight,
+                      colors: [
+                        _darken(spineColor, 0.85),
+                        Color.lerp(spineColor, Colors.white, 0.18)!,
+                        _darken(spineColor, 0.70),
+                      ],
+                    ),
                   ),
-                ],
-              ),
-              child: ClipRRect(
-                borderRadius: const BorderRadius.horizontal(
-                  right: Radius.circular(3),
                 ),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    AlbumArt(
-                      url: song.imageUrl,
-                      identity: song.songKey,
-                      accent: baseAccent,
-                      decodeWidth: 360,
+              ),
+              // Clean uninterrupted hardcover artwork face.
+              Positioned(
+                left: spineWidth - 1,
+                top: topEdgeHeight,
+                width: width,
+                height: height,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: const BorderRadius.horizontal(
+                      right: Radius.circular(5),
                     ),
-                    // Subtle clearcoat specular reflection + bottom title scrim.
-                    const DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            Color(0x28FFF3E4),
-                            Color(0x00FFFFFF),
-                            Color(0x28000000),
-                            Color(0xC8000000),
-                          ],
-                          stops: [0.0, 0.34, 0.65, 1.0],
+                    border: Border.all(
+                      color: isCurrent
+                          ? SpotifyColors.accent.withValues(alpha: 0.9)
+                          : isActive
+                              ? (isDark
+                                    ? Colors.white.withValues(alpha: 0.75)
+                                    : SpotifyColors.textPrimary.withValues(
+                                        alpha: 0.35,
+                                      ))
+                              : (isDark
+                                    ? Colors.white.withValues(alpha: 0.14)
+                                    : Colors.black.withValues(alpha: 0.10)),
+                      width: isActive || isCurrent ? 1.5 : 0.8,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(
+                          alpha: isDark
+                              ? (isActive ? 0.72 : 0.50)
+                              : (isActive ? 0.28 : 0.16),
                         ),
+                        blurRadius: isActive ? 22 : 12,
+                        offset: Offset(-6, isActive ? 12 : 8),
                       ),
+                    ],
+                  ),
+                  child: ClipRRect(
+                    borderRadius: const BorderRadius.horizontal(
+                      right: Radius.circular(4),
                     ),
-                    Positioned(
-                      left: 10,
-                      right: 10,
-                      bottom: 10,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            song.title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontFamily: 'serif',
-                              color: Colors.white,
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w500,
-                              height: 1.12,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        AlbumArt(
+                          url: song.imageUrl,
+                          identity: song.songKey,
+                          accent: fallbackAccent,
+                          decodeWidth: 360,
+                        ),
+                        // Subtle clearcoat sheen without obscuring artwork.
+                        const DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                Color(0x28FFF3E4),
+                                Color(0x00FFFFFF),
+                                Color(0x1E000000),
+                              ],
+                              stops: [0.0, 0.42, 1.0],
                             ),
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            song.artist,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.74),
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
-            ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -850,42 +1182,6 @@ class _PageEdgePainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
-class _ShelfFilterLink extends StatelessWidget {
-  const _ShelfFilterLink({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 3),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            color: selected
-                ? Colors.white
-                : Colors.white.withValues(alpha: 0.68),
-            decoration:
-                selected ? TextDecoration.underline : TextDecoration.none,
-            decorationColor: Colors.white,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _ShelfTopBar extends StatelessWidget {
   const _ShelfTopBar({
     required this.songCount,
@@ -902,6 +1198,9 @@ class _ShelfTopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final subtitle = '$songCount ${songCount == 1 ? 'song' : 'songs'}';
+    final compactShuffle =
+        MediaQuery.textScalerOf(context).scale(15) > 20 &&
+        MediaQuery.sizeOf(context).width < 460;
 
     return Row(
       children: [
@@ -910,25 +1209,20 @@ class _ShelfTopBar extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text(
+              Text(
                 'Your library',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontFamily: 'serif',
-                  fontSize: 22,
-                  color: Colors.white,
-                  height: 1.05,
-                ),
+                style: Theme.of(context).textTheme.headlineSmall,
               ),
               Text(
                 subtitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 11,
-                  color: Colors.white.withValues(alpha: 0.68),
-                  fontWeight: FontWeight.w400,
+                  fontSize: 12,
+                  color: SpotifyColors.textSecondary,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
             ],
@@ -937,48 +1231,71 @@ class _ShelfTopBar extends StatelessWidget {
         IconButton(
           tooltip: 'List view',
           visualDensity: VisualDensity.compact,
-          constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
           padding: EdgeInsets.zero,
           onPressed: onSwitchToList,
-          icon: const Icon(
+          icon: Icon(
             Icons.view_list_rounded,
-            color: Colors.white,
-            size: 20,
+            color: SpotifyColors.textPrimary,
+            size: 21,
           ),
         ),
         IconButton(
           tooltip: 'Import YouTube Playlist',
           visualDensity: VisualDensity.compact,
-          constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
           padding: EdgeInsets.zero,
           onPressed: onImport,
-          icon: const Icon(
+          icon: Icon(
             Icons.playlist_add_rounded,
-            color: Colors.white,
-            size: 20,
+            color: SpotifyColors.textPrimary,
+            size: 21,
           ),
         ),
         const SizedBox(width: 4),
-        Material(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(6),
-          child: InkWell(
-            onTap: songCount == 0 ? null : onShuffle,
-            borderRadius: BorderRadius.circular(6),
-            child: const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              child: Text(
-                'Shuffle',
-                maxLines: 1,
-                style: TextStyle(
-                  color: Colors.black,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
+        if (compactShuffle)
+          IconButton.filled(
+            tooltip: 'Shuffle',
+            style: IconButton.styleFrom(
+              backgroundColor: SpotifyColors.accentFill,
+              foregroundColor: SpotifyColors.onFill,
+              minimumSize: const Size(36, 36),
+            ),
+            onPressed: songCount == 0 ? null : onShuffle,
+            icon: const Icon(Icons.shuffle_rounded, size: 18),
+          )
+        else
+          Material(
+            color: SpotifyColors.accentFill,
+            borderRadius: BorderRadius.circular(18),
+            child: InkWell(
+              onTap: songCount == 0 ? null : onShuffle,
+              borderRadius: BorderRadius.circular(18),
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.shuffle_rounded,
+                      size: 16,
+                      color: SpotifyColors.onFill,
+                    ),
+                    SizedBox(width: 5),
+                    Text(
+                      'Shuffle',
+                      maxLines: 1,
+                      style: TextStyle(
+                        color: SpotifyColors.onFill,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
           ),
-        ),
       ],
     );
   }
@@ -1013,7 +1330,7 @@ class _ShelfScrollRail extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 10.5,
-                  color: Colors.white.withValues(alpha: 0.45),
+                  color: SpotifyColors.textSecondary.withValues(alpha: 0.78),
                 ),
               ),
               const SizedBox(width: 10),
@@ -1024,7 +1341,7 @@ class _ShelfScrollRail extends StatelessWidget {
                   final trackW = math.max(1.0, constraints.maxWidth);
                   final thumbW = (trackW * 0.22).clamp(24.0, 64.0).toDouble();
                   final maxLeft = math.max(0.0, trackW - thumbW);
-                  // Map right-to-left intuitively: progress 0 starts at the right.
+                  // Progress 0 starts at the right (front/newest sleeve).
                   final thumbLeft = maxLeft * (1.0 - progress);
                   return GestureDetector(
                     behavior: HitTestBehavior.opaque,
@@ -1044,17 +1361,20 @@ class _ShelfScrollRail extends StatelessWidget {
                         alignment: Alignment.centerLeft,
                         children: [
                           Container(
-                            height: 2,
+                            height: 2.5,
                             width: trackW,
-                            color: Colors.white.withValues(alpha: 0.16),
+                            decoration: BoxDecoration(
+                              color: SpotifyColors.divider,
+                              borderRadius: BorderRadius.circular(2),
+                            ),
                           ),
                           Positioned(
                             left: thumbLeft,
                             child: Container(
                               width: thumbW,
-                              height: 3.5,
+                              height: 4,
                               decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.85),
+                                color: SpotifyColors.accent,
                                 borderRadius: BorderRadius.circular(2),
                               ),
                             ),
@@ -1071,146 +1391,14 @@ class _ShelfScrollRail extends StatelessWidget {
               '$current / $total',
               maxLines: 1,
               style: TextStyle(
-                fontSize: 10.5,
-                color: Colors.white.withValues(alpha: 0.60),
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: SpotifyColors.textSecondary,
               ),
             ),
           ],
         );
       },
-    );
-  }
-}
-
-class _FocusedSleeveCard extends StatelessWidget {
-  const _FocusedSleeveCard({
-    required this.song,
-    required this.isPlayingCurrent,
-    required this.onPlay,
-    required this.onLike,
-    required this.onDownload,
-    required this.onRemove,
-    required this.onClose,
-  });
-
-  final Song song;
-  final bool isPlayingCurrent;
-  final VoidCallback onPlay;
-  final VoidCallback onLike;
-  final VoidCallback onDownload;
-  final VoidCallback onRemove;
-  final VoidCallback onClose;
-
-  @override
-  Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: const Color(0xE6141414),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
-        child: Row(
-          children: [
-            Expanded(
-              child: InkWell(
-                onTap: onPlay,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      song.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontFamily: 'serif',
-                        fontSize: 15.5,
-                        color: Colors.white,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    Text(
-                      [
-                        song.artist,
-                        song.category,
-                        if (song.playCount > 0) '${song.playCount}×',
-                      ].join(' · '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: Colors.white.withValues(alpha: 0.72),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              tooltip: song.isLiked ? 'Unlike' : 'Like',
-              onPressed: onLike,
-              icon: Icon(
-                song.isLiked ? Icons.favorite : Icons.favorite_border,
-                color: song.isLiked ? SpotifyColors.mint : Colors.white70,
-                size: 19,
-              ),
-            ),
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              tooltip: song.isDownloaded ? 'Downloaded' : 'Download',
-              onPressed: onDownload,
-              icon: Icon(
-                song.isDownloaded
-                    ? Icons.download_done_rounded
-                    : Icons.download_for_offline_outlined,
-                color: song.isDownloaded ? SpotifyColors.mint : Colors.white70,
-                size: 19,
-              ),
-            ),
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              tooltip: 'Remove from Library',
-              onPressed: onRemove,
-              icon: const Icon(
-                Icons.delete_outline_rounded,
-                color: Color(0xFFF87171),
-                size: 19,
-              ),
-            ),
-            Material(
-              color: Colors.white,
-              shape: const CircleBorder(),
-              child: InkWell(
-                onTap: onPlay,
-                customBorder: const CircleBorder(),
-                child: Padding(
-                  padding: const EdgeInsets.all(7),
-                  child: Icon(
-                    isPlayingCurrent
-                        ? Icons.graphic_eq_rounded
-                        : Icons.play_arrow_rounded,
-                    color: Colors.black,
-                    size: 18,
-                  ),
-                ),
-              ),
-            ),
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              tooltip: 'Dismiss',
-              onPressed: onClose,
-              icon: const Icon(
-                Icons.close_rounded,
-                color: Colors.white54,
-                size: 18,
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

@@ -143,7 +143,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
             onSwitchToList: () => setState(() => _isFolioView = false),
             currentSongKey:
                 widget.controller.audioHandler.currentSongNotifier.value?.songKey,
-            wordmark: 'Folio',
           );
         }
 

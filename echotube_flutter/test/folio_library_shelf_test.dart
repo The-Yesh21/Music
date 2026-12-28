@@ -95,7 +95,7 @@ List<Song> _makeSongs(int count) {
 }
 
 void main() {
-  testWidgets('renders Folio wordmark, filter links, and empty state', (
+  testWidgets('renders clean header without Folio wordmark, filters, and empty state', (
     tester,
   ) async {
     String selected = 'All';
@@ -123,7 +123,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Folio'), findsOneWidget);
+    expect(find.text('Folio'), findsNothing);
+    expect(find.text('Your library'), findsOneWidget);
     expect(find.text('No songs in this view yet'), findsOneWidget);
     await tester.tap(find.text('Liked'));
     await tester.pumpAndSettle();
@@ -186,7 +187,9 @@ void main() {
     expect(find.byTooltip('Dismiss'), findsNothing);
   });
 
-  testWidgets('pages through libraries larger than 32 songs', (tester) async {
+  testWidgets('scrolls continuously through large libraries via horizontal drag', (
+    tester,
+  ) async {
     final songs = _makeSongs(40);
 
     await tester.pumpWidget(
@@ -211,14 +214,30 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('1–32 / 40'), findsOneWidget);
-    await tester.tap(find.byTooltip('Older shelf'));
-    await tester.pumpAndSettle();
-    expect(find.text('9–40 / 40'), findsOneWidget);
+    expect(find.text('1 / 40'), findsOneWidget);
+    expect(find.text('Track 1'), findsOneWidget);
+    expect(find.text('Track 40'), findsNothing);
 
-    await tester.tap(find.byTooltip('Newer shelf'));
+    // Drag right across the shelf multiple times to pull older tracks into view.
+    for (var s = 0; s < 8; s++) {
+      await tester.dragFrom(
+        const Offset(200, 420),
+        const Offset(500, 0),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    expect(find.text('1 / 40'), findsNothing);
+    expect(find.text('40 / 40'), findsOneWidget);
+    expect(find.text('Track 40'), findsOneWidget);
+
+    // Drag back left toward the start.
+    await tester.dragFrom(
+      const Offset(500, 420),
+      const Offset(-320, 0),
+    );
     await tester.pumpAndSettle();
-    expect(find.text('1–32 / 40'), findsOneWidget);
+    expect(find.text('40 / 40'), findsNothing);
   });
 
   testWidgets('LibraryScreen toggles between Folio 3D view and List view', (

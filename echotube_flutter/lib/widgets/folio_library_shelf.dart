@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
@@ -17,12 +18,12 @@ class _SleeveSpring {
   double vz = 0.0;
 }
 
-/// Folio-inspired pure-black 3D rising-row shelf for browsing added songs.
+/// Pure-black 3D rising-row shelf for browsing every added song.
 ///
-/// Each sleeve renders with perspective depth (`rotateY(0.32)`), a darkened
-/// spine strip, a cream lined top edge (`#EFE7D6`), and real song artwork.
-/// Springs (`K = 70`, `C = 12.5`) are sub-stepped 4x per frame so motion stays
-/// smooth at any refresh rate.
+/// Sleeves render with perspective depth (`rotateY(0.32)`), a darkened spine
+/// strip, a cream lined top edge (`#EFE7D6`), and real song artwork. The entire
+/// diagonal row scrolls continuously with momentum inertia so libraries of any
+/// size can be browsed smoothly at 60/120fps.
 class FolioLibraryShelf extends StatefulWidget {
   const FolioLibraryShelf({
     super.key,
@@ -38,8 +39,6 @@ class FolioLibraryShelf extends StatefulWidget {
     required this.onImportPlaylist,
     required this.onSwitchToList,
     this.currentSongKey,
-    this.wordmark = 'Folio',
-    this.maxVisibleSleeves = 32,
   });
 
   final List<Song> songs;
@@ -54,8 +53,6 @@ class FolioLibraryShelf extends StatefulWidget {
   final VoidCallback onImportPlaylist;
   final VoidCallback onSwitchToList;
   final String? currentSongKey;
-  final String wordmark;
-  final int maxVisibleSleeves;
 
   @override
   State<FolioLibraryShelf> createState() => _FolioLibraryShelfState();
@@ -68,9 +65,10 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
   static const int _subSteps = 4;
   static const double _maxDt = 0.05;
   static const double _introHiddenY = -1.8;
+  static const double _flingDecay = 5.0;
 
   late final Ticker _ticker;
-  final List<_SleeveSpring> _springs = <_SleeveSpring>[];
+  final Map<int, _SleeveSpring> _springs = <int, _SleeveSpring>{};
   final Map<int, Offset> _projectedCenters = <int, Offset>{};
 
   Duration _lastTick = Duration.zero;
@@ -80,23 +78,20 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
   bool _introSettled = false;
   bool _isTickerEnabled = true;
   bool _hasInitializedTickerMode = false;
-  int _windowStart = 0;
+
+  /// Continuous scroll position in sleeve-index units (`0` = front/newest).
+  double _scrollOffset = 0.0;
+  double _scrollVelocity = 0.0;
+  bool _isDragging = false;
+  double _lastStepX = 60.0;
 
   Offset? _pointerPos;
   bool _idleWaveActive = false;
   Timer? _idleTimer;
-  int? _focusedGlobalIndex;
+  int? _focusedIndex;
 
-  List<Song> get _visibleSongs {
-    final total = widget.songs.length;
-    if (total == 0) return const [];
-    final maxStart = total - 1;
-    final safeStart = _windowStart < 0
-        ? 0
-        : (_windowStart > maxStart ? maxStart : _windowStart);
-    final count = math.min(widget.maxVisibleSleeves, total - safeStart);
-    return widget.songs.sublist(safeStart, safeStart + count);
-  }
+  double get _maxScrollOffset =>
+      widget.songs.length <= 1 ? 0.0 : (widget.songs.length - 1).toDouble();
 
   @override
   void initState() {
@@ -123,11 +118,11 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
       _idleTimer?.cancel();
       _idleWaveActive = false;
       _pointerPos = null;
+      _scrollVelocity = 0.0;
       if (_ticker.isActive) {
         _ticker.stop();
       }
     } else {
-      // Play the rising intro fresh whenever the Library tab becomes visible.
       _resetSpringsForIntro();
     }
   }
@@ -138,14 +133,16 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
     final filterChanged = oldWidget.selectedFilter != widget.selectedFilter;
     final lengthChanged = oldWidget.songs.length != widget.songs.length;
     if (filterChanged) {
-      _windowStart = 0;
-      _focusedGlobalIndex = null;
+      _scrollOffset = 0.0;
+      _scrollVelocity = 0.0;
+      _focusedIndex = null;
       _resetSpringsForIntro(startTicker: _isTickerEnabled);
     } else if (lengthChanged) {
-      if (_windowStart >= widget.songs.length) {
-        _windowStart = 0;
+      _scrollOffset = _scrollOffset.clamp(0.0, _maxScrollOffset);
+      if (_focusedIndex != null && _focusedIndex! >= widget.songs.length) {
+        _focusedIndex = null;
       }
-      _syncSpringCount();
+      _springs.removeWhere((index, _) => index >= widget.songs.length);
       if (_isTickerEnabled) {
         _startTickerIfNeeded();
       }
@@ -164,26 +161,19 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
     _idleWaveActive = false;
     _introSettled = false;
     _springs.clear();
-    final count = _visibleSongs.length;
-    for (var i = 0; i < count; i++) {
-      _springs.add(_SleeveSpring(initialY: _introHiddenY));
-    }
     _introOriginSec = _elapsedSec;
     _hasLastTick = false;
     _lastTick = Duration.zero;
-    if (startTicker && count > 0) {
+    if (startTicker && widget.songs.isNotEmpty) {
       _startTickerIfNeeded();
     }
   }
 
-  void _syncSpringCount() {
-    final target = _visibleSongs.length;
-    while (_springs.length < target) {
-      _springs.add(_SleeveSpring(initialY: 0.0));
-    }
-    if (_springs.length > target) {
-      _springs.removeRange(target, _springs.length);
-    }
+  _SleeveSpring _springFor(int index, {required bool duringIntro}) {
+    return _springs.putIfAbsent(
+      index,
+      () => _SleeveSpring(initialY: duringIntro ? _introHiddenY : 0.0),
+    );
   }
 
   void _startTickerIfNeeded() {
@@ -197,11 +187,11 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
 
   void _scheduleIdleWave() {
     _idleTimer?.cancel();
-    if (!_isTickerEnabled || _visibleSongs.length < 3) return;
+    if (!_isTickerEnabled || widget.songs.length < 3 || _isDragging) return;
     _idleTimer = Timer(const Duration(seconds: 4), () {
-      if (!mounted || !_isTickerEnabled) return;
+      if (!mounted || !_isTickerEnabled || _isDragging) return;
       final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-      if (reduce || _pointerPos != null || _visibleSongs.length < 3) return;
+      if (reduce || _pointerPos != null || widget.songs.length < 3) return;
       _idleWaveActive = true;
       _startTickerIfNeeded();
     });
@@ -216,10 +206,62 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
 
   void _handlePointerEnd() {
     _pointerPos = null;
-    if (_introSettled) {
+    if (_introSettled && !_isDragging) {
       _scheduleIdleWave();
     }
     _startTickerIfNeeded();
+  }
+
+  void _handleDragStart(DragStartDetails details) {
+    _isDragging = true;
+    _scrollVelocity = 0.0;
+    _idleWaveActive = false;
+    _idleTimer?.cancel();
+    _pointerPos = details.localPosition;
+    _startTickerIfNeeded();
+  }
+
+  void _handleDragUpdate(DragUpdateDetails details) {
+    if (widget.songs.length <= 1) return;
+    final step = math.max(24.0, _lastStepX);
+    // Row runs from bottom-right (index 0) off to the left (higher indices),
+    // so dragging RIGHT pulls older/left sleeves onto the screen.
+    final nextOffset = (_scrollOffset + details.delta.dx / step)
+        .clamp(0.0, _maxScrollOffset);
+    _pointerPos = details.localPosition;
+    if (nextOffset != _scrollOffset) {
+      setState(() => _scrollOffset = nextOffset);
+    }
+    _startTickerIfNeeded();
+  }
+
+  void _handleDragEnd(DragEndDetails details) {
+    _isDragging = false;
+    _pointerPos = null;
+    final step = math.max(24.0, _lastStepX);
+    final rawVel = details.velocity.pixelsPerSecond.dx / step;
+    _scrollVelocity = rawVel.clamp(-18.0, 18.0);
+    if (_scrollVelocity.abs() < 0.05) {
+      _scrollVelocity = 0.0;
+    }
+    _startTickerIfNeeded();
+  }
+
+  void _handlePointerSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent || widget.songs.length <= 1) return;
+    final step = math.max(24.0, _lastStepX);
+    final delta = event.scrollDelta.dx.abs() > event.scrollDelta.dy.abs()
+        ? event.scrollDelta.dx
+        : event.scrollDelta.dy;
+    final nextOffset =
+        (_scrollOffset + delta / (step * 1.4)).clamp(0.0, _maxScrollOffset);
+    if (nextOffset != _scrollOffset) {
+      _scrollVelocity = 0.0;
+      _idleWaveActive = false;
+      _idleTimer?.cancel();
+      setState(() => _scrollOffset = nextOffset);
+      _startTickerIfNeeded();
+    }
   }
 
   void _onTick(Duration elapsed) {
@@ -235,39 +277,56 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
     if (dt <= 0) return;
     _elapsedSec += dt;
 
-    final visible = _visibleSongs;
-    final count = visible.length;
-    if (count == 0) {
+    final total = widget.songs.length;
+    if (total == 0) {
       _ticker.stop();
       return;
     }
-    _syncSpringCount();
 
     final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     if (reduce) {
-      for (final s in _springs) {
+      for (final s in _springs.values) {
         s
           ..y = 0.0
           ..vy = 0.0
           ..z = 0.0
           ..vz = 0.0;
       }
+      _scrollVelocity = 0.0;
+      _introSettled = true;
       setState(() {});
       _ticker.stop();
       return;
+    }
+
+    var anyMoving = _idleWaveActive || _pointerPos != null || _isDragging;
+
+    // Integrate momentum scroll inertia.
+    if (!_isDragging && _scrollVelocity.abs() >= 0.02) {
+      final nextOffset = (_scrollOffset + _scrollVelocity * dt)
+          .clamp(0.0, _maxScrollOffset);
+      if (nextOffset == _scrollOffset) {
+        _scrollVelocity = 0.0;
+      } else {
+        _scrollOffset = nextOffset;
+        _scrollVelocity *= math.exp(-_flingDecay * dt);
+        if (_scrollVelocity.abs() < 0.02) {
+          _scrollVelocity = 0.0;
+        } else {
+          anyMoving = true;
+        }
+      }
     }
 
     final size = context.size ?? const Size(390, 720);
     final spread = math.max(size.width, size.height) * 0.135;
     final spreadSq = math.max(1.0, spread * spread);
 
-    // Determine active pointer (touch/hover or slow idle sweep).
+    final activeKeys = _projectedCenters.keys.toList()..sort();
     Offset? activeCursor = _pointerPos;
-    if (activeCursor == null && _idleWaveActive && count >= 3) {
-      final startIdx = math.min(count - 1, math.max(0, count - 3));
-      final endIdx = math.min(count - 1, 1);
-      final pA = _projectedCenters[startIdx];
-      final pB = _projectedCenters[endIdx];
+    if (activeCursor == null && _idleWaveActive && activeKeys.length >= 3) {
+      final pA = _projectedCenters[activeKeys.last];
+      final pB = _projectedCenters[activeKeys.first];
       if (pA != null && pB != null) {
         final u = (math.sin(_elapsedSec * 0.45) + 1.0) * 0.5;
         activeCursor = Offset.lerp(pA, pB, u);
@@ -276,31 +335,34 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
 
     final h = dt / _subSteps;
     final introTime = _elapsedSec - _introOriginSec;
-    var anyMoving = _idleWaveActive || _pointerPos != null;
+    final duringIntro = !_introSettled;
 
-    for (var i = 0; i < count; i++) {
-      final spring = _springs[i];
-      final globalIdx = _windowStart + i;
-      final isFocused = _focusedGlobalIndex == globalIdx;
+    // Animate sleeves currently near the viewport.
+    final minAnim = math.max(0, _scrollOffset.floor() - 2);
+    final maxAnim = math.min(total - 1, _scrollOffset.ceil() + 14);
+    for (var i = minAnim; i <= maxAnim; i++) {
+      final spring = _springFor(i, duringIntro: duringIntro);
+      final isFocused = _focusedIndex == i;
+      final relIntro = (i - minAnim).clamp(0, 14);
 
       double targetY;
       double targetZ;
-      if (introTime <= 0.10 + (count - i) * 0.022) {
+      if (duringIntro && introTime <= 0.08 + (12 - relIntro).clamp(0, 12) * 0.022) {
         targetY = _introHiddenY;
         targetZ = 0.0;
         anyMoving = true;
       } else {
-        var lift = isFocused ? 0.85 : 0.0;
+        var lift = isFocused ? 0.72 : 0.0;
         final center = _projectedCenters[i];
         if (activeCursor != null && center != null) {
           final dx = center.dx - activeCursor.dx;
           final dy = (center.dy - activeCursor.dy) * 0.55;
           final influence = math.exp(-(dx * dx + dy * dy) / spreadSq);
-          final waveLift = 0.78 * influence;
+          final waveLift = (_isDragging ? 0.42 : 0.68) * influence;
           if (waveLift > lift) lift = waveLift;
         }
         targetY = lift;
-        targetZ = lift * 0.35;
+        targetZ = lift * 0.32;
       }
 
       for (var step = 0; step < _subSteps; step++) {
@@ -321,58 +383,56 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
       }
     }
 
+    // Prune distant spring states so huge libraries keep constant memory.
+    if (_springs.length > 64) {
+      _springs.removeWhere(
+        (idx, _) => idx < minAnim - 12 || idx > maxAnim + 12,
+      );
+    }
+
     setState(() {});
     if (!anyMoving) {
       _ticker.stop();
       if (!_introSettled) {
         _introSettled = true;
       }
-      if (_pointerPos == null && !_idleWaveActive) {
+      if (_pointerPos == null && !_idleWaveActive && !_isDragging) {
         _scheduleIdleWave();
       }
     }
   }
 
-  void _shiftWindow(int delta) {
-    final total = widget.songs.length;
-    if (total <= widget.maxVisibleSleeves) return;
-    final maxStart = total - widget.maxVisibleSleeves;
-    final next = (_windowStart + delta).clamp(0, maxStart);
-    if (next == _windowStart) return;
-    setState(() {
-      _windowStart = next;
-      _focusedGlobalIndex = null;
-    });
-    _startTickerIfNeeded();
-  }
-
-  void _handleSleeveTap(int localIndex) {
-    final visible = _visibleSongs;
-    if (localIndex < 0 || localIndex >= visible.length) return;
-    final globalIndex = _windowStart + localIndex;
-    final song = visible[localIndex];
-    if (_focusedGlobalIndex == globalIndex) {
+  void _handleSleeveTap(int index) {
+    if (index < 0 || index >= widget.songs.length) return;
+    final song = widget.songs[index];
+    if (_focusedIndex == index) {
       widget.onPlaySong(song, widget.songs);
       return;
     }
-    setState(() {
-      _focusedGlobalIndex = globalIndex;
-    });
+    setState(() => _focusedIndex = index);
+    _startTickerIfNeeded();
+  }
+
+  void _scrubToFraction(double fraction) {
+    final target = (fraction.clamp(0.0, 1.0) * _maxScrollOffset);
+    if ((target - _scrollOffset).abs() < 0.001) return;
+    _scrollVelocity = 0.0;
+    _idleWaveActive = false;
+    _idleTimer?.cancel();
+    setState(() => _scrollOffset = target);
     _startTickerIfNeeded();
   }
 
   @override
   Widget build(BuildContext context) {
-    final visible = _visibleSongs;
+    final songs = widget.songs;
     final focusedSong =
-        (_focusedGlobalIndex != null &&
-                _focusedGlobalIndex! >= 0 &&
-                _focusedGlobalIndex! < widget.songs.length)
-            ? widget.songs[_focusedGlobalIndex!]
+        (_focusedIndex != null &&
+                _focusedIndex! >= 0 &&
+                _focusedIndex! < songs.length)
+            ? songs[_focusedIndex!]
             : null;
-    final total = widget.songs.length;
-    final canPageBack = _windowStart > 0;
-    final canPageForward = _windowStart + visible.length < total;
+    final total = songs.length;
 
     return ColoredBox(
       color: Colors.black,
@@ -383,65 +443,13 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
             final width = bounds.maxWidth;
             final height = bounds.maxHeight;
             final isPhone = width <= 760;
-            final wordmarkSize = isPhone
-                ? math.min(height * 0.24, width * 0.28)
-                : math.min(height * 0.42, width * 0.28);
 
             return Stack(
               children: [
-                // Layer 1: Giant thin high-contrast serif wordmark (behind sleeves).
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  top: isPhone ? height * 0.14 : height * 0.12,
-                  child: IgnorePointer(
-                    child: Center(
-                      child: Text(
-                        widget.wordmark,
-                        maxLines: 1,
-                        overflow: TextOverflow.visible,
-                        style: TextStyle(
-                          fontFamily: 'serif',
-                          fontWeight: FontWeight.w300,
-                          fontSize: wordmarkSize,
-                          height: 0.95,
-                          letterSpacing: -wordmarkSize * 0.03,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-
-                // Layer 2: Interactive filter link row right beneath the wordmark.
-                Positioned(
-                  left: isPhone ? 16 : 36,
-                  right: isPhone ? 16 : 36,
-                  top: isPhone
-                      ? height * 0.14 + wordmarkSize * 0.98
-                      : height * 0.12 + wordmarkSize * 0.96,
-                  child: Wrap(
-                    alignment: WrapAlignment.center,
-                    spacing: isPhone ? 14 : 24,
-                    runSpacing: 6,
-                    children: [
-                      for (final label in widget.filters)
-                        _FolioFilterLink(
-                          label: label,
-                          selected: label == widget.selectedFilter,
-                          onTap: () => widget.onSelectFilter(label),
-                        ),
-                    ],
-                  ),
-                ),
-
-                // Layer 3: Rising 3D diagonal sleeve row (passes IN FRONT of wordmark).
-                if (visible.isEmpty)
-                  Positioned(
-                    left: 24,
-                    right: 24,
-                    top: isPhone ? height * 0.58 : height * 0.64,
-                    child: const IgnorePointer(
+                // Scrollable 3D diagonal sleeve stage (interactive across full canvas).
+                if (songs.isEmpty)
+                  const Positioned.fill(
+                    child: IgnorePointer(
                       child: Center(
                         child: Text(
                           'No songs in this view yet',
@@ -455,59 +463,92 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
                   Positioned.fill(
                     child: Listener(
                       behavior: HitTestBehavior.translucent,
-                      onPointerDown: (e) => _handlePointerMove(e.localPosition),
-                      onPointerMove: (e) => _handlePointerMove(e.localPosition),
+                      onPointerSignal: _handlePointerSignal,
                       onPointerHover: (e) => _handlePointerMove(e.localPosition),
-                      onPointerUp: (_) => _handlePointerEnd(),
                       onPointerCancel: (_) => _handlePointerEnd(),
-                      child: _buildDiagonalSleeves(
-                        visible: visible,
-                        width: width,
-                        height: height,
-                        isPhone: isPhone,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onHorizontalDragStart: _handleDragStart,
+                        onHorizontalDragUpdate: _handleDragUpdate,
+                        onHorizontalDragEnd: _handleDragEnd,
+                        child: _buildDiagonalSleeves(
+                          songs: songs,
+                          width: width,
+                          height: height,
+                          isPhone: isPhone,
+                        ),
                       ),
                     ),
                   ),
 
-                // Layer 4: Top Folio nav bar (always on top).
+                // Compact top bar + filter row cleanly stacked with zero overlap.
                 Positioned(
                   left: isPhone ? 16 : 32,
                   right: isPhone ? 16 : 32,
                   top: 8,
-                  child: _FolioTopBar(
-                    songCount: total,
-                    canPageBack: canPageBack,
-                    canPageForward: canPageForward,
-                    windowLabel: total > visible.length
-                        ? '${_windowStart + 1}–${_windowStart + visible.length} / $total'
-                        : null,
-                    onPageBack: () => _shiftWindow(-12),
-                    onPageForward: () => _shiftWindow(12),
-                    onImport: widget.onImportPlaylist,
-                    onSwitchToList: widget.onSwitchToList,
-                    onShuffle: widget.onShuffle,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _ShelfTopBar(
+                        songCount: total,
+                        onImport: widget.onImportPlaylist,
+                        onSwitchToList: widget.onSwitchToList,
+                        onShuffle: widget.onShuffle,
+                      ),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        spacing: isPhone ? 14 : 22,
+                        runSpacing: 6,
+                        children: [
+                          for (final label in widget.filters)
+                            _ShelfFilterLink(
+                              label: label,
+                              selected: label == widget.selectedFilter,
+                              onTap: () => widget.onSelectFilter(label),
+                            ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
 
-                // Layer 5: Floating caption & quick actions for the raised sleeve.
+                // Minimal scroll rail when library has more than one song.
+                if (total > 1 && focusedSong == null)
+                  Positioned(
+                    left: isPhone ? 24 : 64,
+                    right: isPhone ? 24 : 64,
+                    bottom: 14,
+                    child: _ShelfScrollRail(
+                      progress: _maxScrollOffset == 0
+                          ? 0
+                          : (_scrollOffset / _maxScrollOffset).clamp(0.0, 1.0),
+                      current: (_scrollOffset.round() + 1).clamp(1, total),
+                      total: total,
+                      onScrub: _scrubToFraction,
+                    ),
+                  ),
+
+                // Floating caption & quick actions for the raised sleeve.
                 if (focusedSong != null)
                   Positioned(
                     left: 16,
                     right: 16,
-                    bottom: 18,
+                    bottom: 16,
                     child: _FocusedSleeveCard(
                       song: focusedSong,
                       isPlayingCurrent:
                           widget.currentSongKey == focusedSong.songKey,
-                      onPlay: () => widget.onPlaySong(focusedSong, widget.songs),
+                      onPlay: () => widget.onPlaySong(focusedSong, songs),
                       onLike: () => widget.onToggleLike(focusedSong),
                       onDownload: () => widget.onDownloadSong(focusedSong),
                       onRemove: () {
-                        setState(() => _focusedGlobalIndex = null);
+                        setState(() => _focusedIndex = null);
                         widget.onRemoveSong(focusedSong);
                       },
                       onClose: () {
-                        setState(() => _focusedGlobalIndex = null);
+                        setState(() => _focusedIndex = null);
                         _startTickerIfNeeded();
                       },
                     ),
@@ -521,47 +562,74 @@ class _FolioLibraryShelfState extends State<FolioLibraryShelf>
   }
 
   Widget _buildDiagonalSleeves({
-    required List<Song> visible,
+    required List<Song> songs,
     required double width,
     required double height,
     required bool isPhone,
   }) {
     final sleeveW = isPhone
-        ? (width * 0.34).clamp(108.0, 156.0)
-        : (math.min(width, height) * 0.24).clamp(132.0, 198.0);
+        ? (width * 0.36).clamp(112.0, 168.0)
+        : (math.min(width, height) * 0.25).clamp(138.0, 206.0);
     final sleeveH = sleeveW * 1.48;
     final spineW = (sleeveW * 0.14).clamp(12.0, 22.0);
     final topEdgeH = (sleeveW * 0.055).clamp(6.0, 11.0);
 
-    // Front sleeve (i = 0) sits near bottom-right; row runs diagonally up-left.
-    final stepX = isPhone ? sleeveW * 0.42 : sleeveW * 0.50;
-    final stepY = isPhone ? sleeveH * 0.085 : sleeveH * 0.11;
-    final originX = width - sleeveW * 1.06;
-    final originY = height - sleeveH * (isPhone ? 0.96 : 0.92);
-    final liftPx = sleeveH * 0.46;
+    // Front sleeve (index == _scrollOffset) anchors near bottom-right;
+    // higher indices trail diagonally up-left and scroll smoothly into view.
+    final stepX = isPhone ? sleeveW * 0.44 : sleeveW * 0.50;
+    final stepY = isPhone ? sleeveH * 0.065 : sleeveH * 0.085;
+    _lastStepX = stepX;
+
+    final originX = width - sleeveW * 1.08;
+    // Keep the front sleeve bottom cleanly above the bottom scroll rail.
+    final bottomClearance = isPhone ? 52.0 : 48.0;
+    final originY = math.max(
+      110.0,
+      height - sleeveH - topEdgeH - bottomClearance,
+    );
+    final liftPx = sleeveH * 0.34;
+
+    final minVisibleIdx = math.max(
+      0,
+      (_scrollOffset - (width - originX + sleeveW + spineW) / stepX).floor() -
+          1,
+    );
+    final maxVisibleIdx = math.min(
+      songs.length - 1,
+      (_scrollOffset + (originX + sleeveW + spineW) / stepX).ceil() + 1,
+    );
 
     _projectedCenters.clear();
 
     final children = <Widget>[];
-    // Render back-to-front so front sleeves (i = 0) overlap rear sleeves cleanly.
-    for (var i = visible.length - 1; i >= 0; i--) {
-      final song = visible[i];
-      final spring = i < _springs.length ? _springs[i] : _SleeveSpring(initialY: 0);
-      final baseLeft = originX - i * stepX;
-      final baseTop = originY - i * stepY;
-      // Skip painting completely off-screen left sleeves for crisp 60/120fps.
-      if (baseLeft + sleeveW + spineW < -60) continue;
+    // Render back-to-front so lower indices overlap higher indices cleanly.
+    for (var i = maxVisibleIdx; i >= minVisibleIdx; i--) {
+      final song = songs[i];
+      final spring = _springs[i];
+      final yOffset = spring?.y ?? (_introSettled ? 0.0 : _introHiddenY);
+      final zOffset = spring?.z ?? 0.0;
+      final vy = spring?.vy ?? 0.0;
 
-      final liftedTop = baseTop - spring.y * liftPx;
-      final scale = (1.0 + spring.z * 0.14).clamp(0.88, 1.18);
-      final tiltX = (-spring.vy * 0.012).clamp(-0.22, 0.22);
-      final isFocused = _focusedGlobalIndex == (_windowStart + i);
+      final rel = i - _scrollOffset;
+      final baseLeft = originX - rel * stepX;
+      final baseTop = originY - rel * stepY;
+
+      if (baseLeft + sleeveW + spineW < -80 || baseLeft > width + 80) {
+        continue;
+      }
+
+      final liftedTop = baseTop - yOffset * liftPx;
+      final scale = (1.0 + zOffset * 0.14).clamp(0.88, 1.18);
+      final tiltX = (-vy * 0.012).clamp(-0.22, 0.22);
+      final isFocused = _focusedIndex == i;
       final isCurrent = widget.currentSongKey == song.songKey;
 
-      _projectedCenters[i] = Offset(baseLeft + sleeveW * 0.5, liftedTop + sleeveH * 0.45);
+      _projectedCenters[i] =
+          Offset(baseLeft + sleeveW * 0.5, liftedTop + sleeveH * 0.45);
 
       children.add(
         Positioned(
+          key: ValueKey('folio-sleeve-${song.songKey}'),
           left: baseLeft,
           top: liftedTop,
           child: Transform(
@@ -782,8 +850,8 @@ class _PageEdgePainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
-class _FolioFilterLink extends StatelessWidget {
-  const _FolioFilterLink({
+class _ShelfFilterLink extends StatelessWidget {
+  const _ShelfFilterLink({
     required this.label,
     required this.selected,
     required this.onTap,
@@ -799,7 +867,7 @@ class _FolioFilterLink extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2),
+        padding: const EdgeInsets.symmetric(vertical: 3),
         child: Text(
           label,
           style: TextStyle(
@@ -818,110 +886,54 @@ class _FolioFilterLink extends StatelessWidget {
   }
 }
 
-class _FolioTopBar extends StatelessWidget {
-  const _FolioTopBar({
+class _ShelfTopBar extends StatelessWidget {
+  const _ShelfTopBar({
     required this.songCount,
-    required this.canPageBack,
-    required this.canPageForward,
-    required this.windowLabel,
-    required this.onPageBack,
-    required this.onPageForward,
     required this.onImport,
     required this.onSwitchToList,
     required this.onShuffle,
   });
 
   final int songCount;
-  final bool canPageBack;
-  final bool canPageForward;
-  final String? windowLabel;
-  final VoidCallback onPageBack;
-  final VoidCallback onPageForward;
   final VoidCallback onImport;
   final VoidCallback onSwitchToList;
   final VoidCallback onShuffle;
 
   @override
   Widget build(BuildContext context) {
+    final subtitle = '$songCount ${songCount == 1 ? 'song' : 'songs'}';
+
     return Row(
       children: [
-        // Signature Folio mark (#b8a58a tile with dark vertical spine bar).
-        Container(
-          width: 28,
-          height: 32,
-          decoration: BoxDecoration(
-            color: const Color(0xFFB8A58A),
-            borderRadius: BorderRadius.circular(5),
-          ),
-          child: Align(
-            alignment: const Alignment(-0.22, 0),
-            child: Container(
-              width: 7,
-              height: 20,
-              decoration: BoxDecoration(
-                color: const Color(0xFF16120D),
-                borderRadius: BorderRadius.circular(1.5),
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(width: 9),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
               const Text(
-                'EchoTube',
+                'Your library',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontFamily: 'serif',
-                  fontSize: 18,
+                  fontSize: 22,
                   color: Colors.white,
-                  height: 1.0,
+                  height: 1.05,
                 ),
               ),
               Text(
-                windowLabel ??
-                    '$songCount ${songCount == 1 ? 'song' : 'songs'}',
+                subtitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 10,
-                  color: Colors.white.withValues(alpha: 0.70),
+                  fontSize: 11,
+                  color: Colors.white.withValues(alpha: 0.68),
                   fontWeight: FontWeight.w400,
                 ),
               ),
             ],
           ),
         ),
-        if (canPageBack || canPageForward) ...[
-          IconButton(
-            tooltip: 'Newer shelf',
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-            padding: EdgeInsets.zero,
-            onPressed: canPageBack ? onPageBack : null,
-            icon: const Icon(
-              Icons.chevron_left_rounded,
-              color: Colors.white,
-              size: 20,
-            ),
-          ),
-          IconButton(
-            tooltip: 'Older shelf',
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-            padding: EdgeInsets.zero,
-            onPressed: canPageForward ? onPageForward : null,
-            icon: const Icon(
-              Icons.chevron_right_rounded,
-              color: Colors.white,
-              size: 20,
-            ),
-          ),
-        ],
         IconButton(
           tooltip: 'List view',
           visualDensity: VisualDensity.compact,
@@ -968,6 +980,104 @@ class _FolioTopBar extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _ShelfScrollRail extends StatelessWidget {
+  const _ShelfScrollRail({
+    required this.progress,
+    required this.current,
+    required this.total,
+    required this.onScrub,
+  });
+
+  final double progress;
+  final int current;
+  final int total;
+  final ValueChanged<double> onScrub;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, outer) {
+        final showHint =
+            outer.maxWidth >= 340 &&
+            MediaQuery.textScalerOf(context).scale(11) <= 14;
+        return Row(
+          children: [
+            if (showHint) ...[
+              Text(
+                'Swipe to browse',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  color: Colors.white.withValues(alpha: 0.45),
+                ),
+              ),
+              const SizedBox(width: 10),
+            ],
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final trackW = math.max(1.0, constraints.maxWidth);
+                  final thumbW = (trackW * 0.22).clamp(24.0, 64.0).toDouble();
+                  final maxLeft = math.max(0.0, trackW - thumbW);
+                  // Map right-to-left intuitively: progress 0 starts at the right.
+                  final thumbLeft = maxLeft * (1.0 - progress);
+                  return GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapDown: (d) {
+                      final frac =
+                          1.0 - (d.localPosition.dx / trackW).clamp(0.0, 1.0);
+                      onScrub(frac);
+                    },
+                    onHorizontalDragUpdate: (d) {
+                      final frac =
+                          1.0 - (d.localPosition.dx / trackW).clamp(0.0, 1.0);
+                      onScrub(frac);
+                    },
+                    child: SizedBox(
+                      height: 22,
+                      child: Stack(
+                        alignment: Alignment.centerLeft,
+                        children: [
+                          Container(
+                            height: 2,
+                            width: trackW,
+                            color: Colors.white.withValues(alpha: 0.16),
+                          ),
+                          Positioned(
+                            left: thumbLeft,
+                            child: Container(
+                              width: thumbW,
+                              height: 3.5,
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.85),
+                                borderRadius: BorderRadius.circular(2),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(width: 10),
+            Text(
+              '$current / $total',
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 10.5,
+                color: Colors.white.withValues(alpha: 0.60),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

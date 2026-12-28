@@ -47,7 +47,6 @@ class _StubController extends AppController {
       );
 
   final List<Song> _songs;
-  final List<String> removedKeys = [];
 
   @override
   bool get isLoading => false;
@@ -70,11 +69,6 @@ class _StubController extends AppController {
   }) async {
     audioHandler.currentSongNotifier.value = song;
   }
-
-  @override
-  Future<void> removeSong(Song song) async {
-    removedKeys.add(song.songKey);
-  }
 }
 
 List<Song> _makeSongs(int count) {
@@ -95,43 +89,44 @@ List<Song> _makeSongs(int count) {
 }
 
 void main() {
-  testWidgets('renders clean header without Folio wordmark, filters, and empty state', (
-    tester,
-  ) async {
-    String selected = 'All';
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildSpotifyTheme(),
-        home: Scaffold(
-          body: StatefulBuilder(
-            builder: (context, setState) => FolioLibraryShelf(
-              songs: const [],
-              filters: const ['All', 'Liked', 'Happy'],
-              selectedFilter: selected,
-              onSelectFilter: (label) => setState(() => selected = label),
-              onPlaySong: (_, _) {},
-              onToggleLike: (_) {},
-              onDownloadSong: (_) {},
-              onRemoveSong: (_) {},
-              onShuffle: () {},
-              onImportPlaylist: () {},
-              onSwitchToList: () {},
+  testWidgets(
+    'renders clean theme-matched header, filter chips, and empty state',
+    (tester) async {
+      String selected = 'All';
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildSpotifyTheme(isDark: false),
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) => FolioLibraryShelf(
+                songs: const [],
+                filters: const ['All', 'Liked', 'Happy'],
+                selectedFilter: selected,
+                onSelectFilter: (label) => setState(() => selected = label),
+                onPlaySong: (_, _) {},
+                onToggleLike: (_) {},
+                onDownloadSong: (_) {},
+                onRemoveSong: (_) {},
+                onShuffle: () {},
+                onImportPlaylist: () {},
+                onSwitchToList: () {},
+              ),
             ),
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
 
-    expect(find.text('Folio'), findsNothing);
-    expect(find.text('Your library'), findsOneWidget);
-    expect(find.text('No songs in this view yet'), findsOneWidget);
-    await tester.tap(find.text('Liked'));
-    await tester.pumpAndSettle();
-    expect(selected, 'Liked');
-  });
+      expect(find.text('Folio'), findsNothing);
+      expect(find.text('Your library'), findsOneWidget);
+      expect(find.text('No songs in this view yet'), findsOneWidget);
+      await tester.tap(find.text('Liked'));
+      await tester.pumpAndSettle();
+      expect(selected, 'Liked');
+    },
+  );
 
-  testWidgets('tapping a sleeve raises it and exposes quick actions', (
+  testWidgets('Spotlight card exposes active track actions and play works', (
     tester,
   ) async {
     final songs = _makeSongs(4);
@@ -162,85 +157,79 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Front sleeve (index 0) is Track 1. First tap focuses & lifts it.
-    await tester.tap(find.text('Track 1').first);
-    await tester.pumpAndSettle();
+    // Spotlight shows the active track immediately with zero overlapping card.
+    expect(find.text('Track 1'), findsOneWidget);
+    expect(find.text('Artist 1'), findsOneWidget);
 
-    expect(find.byTooltip('Dismiss'), findsOneWidget);
-    expect(playedSong, isNull);
-
-    // Quick actions in the focused sleeve card work.
     await tester.tap(find.byTooltip('Unlike'));
     expect(likedSong?.songKey, songs.first.songKey);
 
     await tester.tap(find.byTooltip('Download'));
     expect(downloadedSong?.songKey, songs.first.songKey);
 
-    // Second tap on the focused sleeve plays it.
-    await tester.tap(find.text('Track 1').last);
+    await tester.tap(find.text('Play'));
     expect(playedSong?.songKey, songs.first.songKey);
 
-    // Removing dismisses the card and invokes callback.
     await tester.tap(find.byTooltip('Remove from Library'));
-    await tester.pumpAndSettle();
     expect(removedSong?.songKey, songs.first.songKey);
-    expect(find.byTooltip('Dismiss'), findsNothing);
   });
 
-  testWidgets('scrolls continuously through large libraries via horizontal drag', (
-    tester,
-  ) async {
-    final songs = _makeSongs(40);
+  testWidgets(
+    'scrolls continuously through large libraries and updates Spotlight',
+    (tester) async {
+      final songs = _makeSongs(40);
 
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildSpotifyTheme(),
-        home: Scaffold(
-          body: FolioLibraryShelf(
-            songs: songs,
-            filters: const ['All'],
-            selectedFilter: 'All',
-            onSelectFilter: (_) {},
-            onPlaySong: (_, _) {},
-            onToggleLike: (_) {},
-            onDownloadSong: (_) {},
-            onRemoveSong: (_) {},
-            onShuffle: () {},
-            onImportPlaylist: () {},
-            onSwitchToList: () {},
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildSpotifyTheme(),
+          home: Scaffold(
+            body: FolioLibraryShelf(
+              songs: songs,
+              filters: const ['All'],
+              selectedFilter: 'All',
+              onSelectFilter: (_) {},
+              onPlaySong: (_, _) {},
+              onToggleLike: (_) {},
+              onDownloadSong: (_) {},
+              onRemoveSong: (_) {},
+              onShuffle: () {},
+              onImportPlaylist: () {},
+              onSwitchToList: () {},
+            ),
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('1 / 40'), findsOneWidget);
-    expect(find.text('Track 1'), findsOneWidget);
-    expect(find.text('Track 40'), findsNothing);
-
-    // Drag right across the shelf multiple times to pull older tracks into view.
-    for (var s = 0; s < 8; s++) {
-      await tester.dragFrom(
-        const Offset(200, 420),
-        const Offset(500, 0),
       );
       await tester.pumpAndSettle();
-    }
 
-    expect(find.text('1 / 40'), findsNothing);
-    expect(find.text('40 / 40'), findsOneWidget);
-    expect(find.text('Track 40'), findsOneWidget);
+      expect(find.text('1 / 40'), findsOneWidget);
+      expect(find.text('Track 1'), findsOneWidget);
+      expect(find.text('Track 40'), findsNothing);
 
-    // Drag back left toward the start.
-    await tester.dragFrom(
-      const Offset(500, 420),
-      const Offset(-320, 0),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('40 / 40'), findsNothing);
-  });
+      // Drag right across the shelf stage to scroll to the end of the library.
+      for (var s = 0; s < 10; s++) {
+        await tester.dragFrom(
+          const Offset(260, 420),
+          const Offset(500, 0),
+        );
+        await tester.pumpAndSettle();
+      }
 
-  testWidgets('LibraryScreen toggles between Folio 3D view and List view', (
+      expect(find.text('40 / 40'), findsOneWidget);
+      expect(find.text('Track 40'), findsOneWidget);
+
+      // Tapping an off-center visible sleeve glides it into the Spotlight.
+      final targetSleeve = find.byKey(
+        ValueKey('folio-sleeve-${songs[38].songKey}'),
+      );
+      expect(targetSleeve, findsOneWidget);
+      await tester.tap(targetSleeve);
+      await tester.pumpAndSettle();
+      expect(find.text('39 / 40'), findsOneWidget);
+      expect(find.text('Track 39'), findsOneWidget);
+    },
+  );
+
+  testWidgets('LibraryScreen toggles between 3D shelf and List view', (
     tester,
   ) async {
     final controller = _StubController(_makeSongs(3));

@@ -62,7 +62,9 @@ class _RecommendationDebugScreenState extends State<RecommendationDebugScreen> {
     if (widget.audioAnalysisQueue != null && widget.songsOverride == null) {
       try {
         stats = await widget.engine.db.getAudioAnalysisStats();
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('RecommendationDebug: Failed to get audio analysis stats: $e');
+      }
     }
     if (!mounted) return;
     setState(() {

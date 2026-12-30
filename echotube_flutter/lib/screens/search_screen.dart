@@ -790,7 +790,9 @@ class _AudioSearchModalState extends State<_AudioSearchModal> {
                     _countdownTimer?.cancel();
                     try {
                       await _recorder.cancel();
-                    } catch (_) {}
+                    } catch (e) {
+                      debugPrint('SearchScreen: Failed to cancel recorder: $e');
+                    }
                     if (context.mounted) Navigator.of(context).pop();
                   },
                   child: Text(

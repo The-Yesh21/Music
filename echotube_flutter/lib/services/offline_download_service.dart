@@ -98,11 +98,15 @@ class OfflineDownloadService {
     } catch (_) {
       try {
         await sink?.close();
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('OfflineDownload: Failed to close sink: $e');
+      }
       if (await tempFile.exists()) {
         try {
           await tempFile.delete();
-        } catch (_) {}
+        } catch (e) {
+          debugPrint('OfflineDownload: Failed to delete temp file: $e');
+        }
       }
       return null;
     } finally {

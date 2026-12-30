@@ -135,7 +135,9 @@ class AudioDspService {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_presetPrefKey, preset.id);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('DSP: Failed to save preset: $e');
+    }
   }
 
   Future<void> setLoudnessNormalization(bool enabled) async {
@@ -144,7 +146,9 @@ class AudioDspService {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(_loudnessPrefKey, enabled);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('DSP: Failed to save loudness normalization: $e');
+    }
   }
 
   /// Must be called after an `AudioSource` activates the Android session.

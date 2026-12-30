@@ -59,8 +59,15 @@ class Song {
   final int createdAt;
   final bool pendingSync;
 
-  static String computeKey(String title, String artist) =>
-      '${title.trim().toLowerCase()}::${artist.trim().toLowerCase()}';
+  static String computeKey(String title, String artist) {
+    final t = title.trim().toLowerCase();
+    final a = artist.trim().toLowerCase();
+    // Use unique fallback to prevent collisions when metadata is missing
+    if (t.isEmpty && a.isEmpty) {
+      return 'unknown::${DateTime.now().microsecondsSinceEpoch}';
+    }
+    return '$t::$a';
+  }
 
   bool get isDownloaded =>
       localAudioPath != null && localAudioPath!.isNotEmpty;

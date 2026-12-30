@@ -25,6 +25,7 @@ const CATEGORIES = ['Happy', 'Lonely', 'Enjoyment'];
 const CUSTOM_SONGS_KEY = 'echotube_custom_songs';
 const REMOVED_SONGS_KEY = 'echotube_removed_songs';
 const PREFERENCES_KEY = 'echotube_artist_preferences_v2';
+const MAX_NEXT_TRACK_CACHE = 50;
 
 function readPreferences() {
   try {
@@ -266,6 +267,16 @@ function App() {
   // Cache of preloaded stream URLs so the next track can start instantly
   // (no network fetch needed when the phone is locked).
   const nextTrackCacheRef = useRef(new Map());
+  // LRU helper: move key to end (most recent), evict oldest if over limit
+  function cacheSet(key, value) {
+    const map = nextTrackCacheRef.current;
+    if (map.has(key)) map.delete(key);
+    map.set(key, value);
+    if (map.size > MAX_NEXT_TRACK_CACHE) {
+      const firstKey = map.keys().next().value;
+      map.delete(firstKey);
+    }
+  }
   // Tracks which song the queue is currently positioned at (updated even when
   // a fetch fails and setCurrentSong never runs).
   const queuePosRef = useRef(null);
@@ -469,7 +480,7 @@ function App() {
       const key = songKey(nextSong);
       if (nextTrackCacheRef.current.has(key)) return;
       if (nextSong.streamUrl) {
-        nextTrackCacheRef.current.set(key, { streamUrl: nextSong.streamUrl, image: nextSong.image });
+        cacheSet(key, { streamUrl: nextSong.streamUrl, image: nextSong.image });
         return;
       }
       searchSongs(`${nextSong.Title} ${nextSong.Artist}`)
@@ -478,13 +489,15 @@ function App() {
           if (!track) return;
           const streamUrl = getBestStreamUrl(track.downloadUrl);
           if (streamUrl) {
-            nextTrackCacheRef.current.set(key, {
+            cacheSet(key, {
               streamUrl,
               image: getBestImage(track.image) || nextSong.image,
             });
           }
         })
-        .catch(() => {});
+        .catch((err) => {
+          console.warn('Preload failed for', nextSong.Title, err);
+        });
     });
   };
   preloadRef.current = preloadUpcoming;
@@ -541,34 +554,36 @@ function App() {
       if (track) {
         const streamUrl = getBestStreamUrl(track.downloadUrl);
 
-        if (!streamUrl) {
-          console.warn('No playable stream for', song.Title);
-          if (isAutoPlay) autoSkipToNext(song);
-          else alert('No playable stream found for this song');
-          return;
-        }
-
-        nextTrackCacheRef.current.set(key, {
-          streamUrl,
-          image: getBestImage(track.image) || song.image,
-        });
-        startSongPlayback(song, streamUrl, preloadedImgUrl || getBestImage(track.image));
-      } else {
-        console.warn('Song not found on JioSaavn:', song.Title);
+      if (!streamUrl) {
+        console.warn('No playable stream for', song.Title);
         if (isAutoPlay) autoSkipToNext(song);
-        else alert('Song not found on JioSaavn');
+        else alert('No playable stream found for this song');
+        return;
       }
-    } catch (err) {
-      if (request !== playbackRequest.current) return;
-      console.error('Failed to fetch song:', song.Title, err);
+
+      cacheSet(key, {
+        streamUrl,
+        image: getBestImage(track.image) || song.image,
+      });
+      startSongPlayback(song, streamUrl, preloadedImgUrl || getBestImage(track.image));
+    } else {
+      console.warn('Song not found on JioSaavn:', song.Title);
       if (isAutoPlay) autoSkipToNext(song);
-      else alert('Failed to fetch song from JioSaavn');
+      else alert('Song not found on JioSaavn');
     }
-  };
+  } catch (err) {
+    if (request !== playbackRequest.current) return;
+    console.error('Failed to fetch song:', song.Title, err);
+    if (isAutoPlay) autoSkipToNext(song);
+    else alert('Failed to fetch song from JioSaavn');
+  }
+};
 
   const autoSkipToNext = (failedSong) => {
     autoSkipCountRef.current += 1;
-    if (autoSkipCountRef.current >= Math.max(getPlaybackQueue().length, 1)) {
+    // Capture queue length at call time to avoid stale closure in setTimeout
+    const queueLength = Math.max(getPlaybackQueue().length, 1);
+    if (autoSkipCountRef.current >= queueLength) {
       autoSkipCountRef.current = 0;
       setIsPlaying(false);
       return;
@@ -647,32 +662,36 @@ function App() {
       removedKeys.add(key);
       saveRemovedSongKeys([...removedKeys]);
 
+      // If the removed song was playing, compute the next song from the updated list
+      // so we don't rely on the stale `songs` state from closure.
+      if (wasPlaying) {
+        const remainingInCategory = next.filter(
+          s => s.Category === activeCategory && songKey(s) !== key
+        );
+        if (remainingInCategory.length > 0) {
+          const currentIndex = next
+            .filter(s => s.Category === activeCategory)
+            .findIndex(s => songKey(s) === key);
+          const nextSong = remainingInCategory[currentIndex % remainingInCategory.length]
+            || remainingInCategory[0];
+          // Defer to next tick so state updates flush first
+          setTimeout(() => searchAndPlay(nextSong), 0);
+        } else {
+          setTimeout(() => {
+            setCurrentSong(null);
+            setIsPlaying(false);
+            setProgress(0);
+            setCurrentTime(0);
+            setDuration(0);
+          }, 0);
+        }
+      }
       return next;
     });
 
+    // Also update refs to stay in sync
     shuffleQueueRef.current = shuffleQueueRef.current.filter(s => songKey(s) !== key);
     if (playbackQueueRef.current) playbackQueueRef.current = playbackQueueRef.current.filter(s => songKey(s) !== key);
-
-    if (wasPlaying) {
-      const remainingInCategory = songs.filter(
-        s => s.Category === activeCategory && songKey(s) !== key
-      );
-
-      if (remainingInCategory.length > 0) {
-        const currentIndex = songs
-          .filter(s => s.Category === activeCategory)
-          .findIndex(s => songKey(s) === key);
-        const nextSong = remainingInCategory[currentIndex % remainingInCategory.length]
-          || remainingInCategory[0];
-        searchAndPlay(nextSong);
-      } else {
-        setCurrentSong(null);
-        setIsPlaying(false);
-        setProgress(0);
-        setCurrentTime(0);
-        setDuration(0);
-      }
-    }
   };
 
   useEffect(() => {
@@ -768,10 +787,15 @@ function App() {
         const rect = e.currentTarget.getBoundingClientRect();
         const clickX = e.clientX - rect.left;
         const width = rect.width;
-        const newTime = (clickX / width) * duration;
-        nativeSeek(newTime);
-        setCurrentTime(newTime);
-        setProgress((newTime / duration) * 100);
+        // Use nativeGetDuration to avoid stale React state
+        nativeGetDuration().then((nativeDuration) => {
+          if (nativeDuration > 0) {
+            const newTime = (clickX / width) * nativeDuration;
+            nativeSeek(newTime);
+            setCurrentTime(newTime);
+            setProgress((newTime / nativeDuration) * 100);
+          }
+        });
       }
       return;
     }

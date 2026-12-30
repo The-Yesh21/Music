@@ -148,7 +148,7 @@ const artistPhotos = new Map();
 export function artistPortrait(name) {
   const key = name.trim().toLowerCase();
   if (!artistPhotos.has(key)) {
-    artistPhotos.set(key, (async () => {
+    const promise = (async () => {
       await acquireSlot();
       try {
         const normalize = value => value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
@@ -162,7 +162,13 @@ export function artistPortrait(name) {
         }
         return null;
       } finally { releaseSlot(); }
-    })());
+    })();
+    // Cache only on success; on failure, delete the key so it can be retried
+    promise.then(
+      (photo) => { if (photo) artistPhotos.set(key, Promise.resolve(photo)); },
+      () => artistPhotos.delete(key)
+    );
+    artistPhotos.set(key, promise);
   }
   return artistPhotos.get(key);
 }

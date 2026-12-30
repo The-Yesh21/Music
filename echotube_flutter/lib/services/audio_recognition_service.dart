@@ -132,7 +132,9 @@ class AudioRecognitionService {
       if (await file.exists()) {
         try {
           await file.delete();
-        } catch (_) {}
+        } catch (e) {
+          debugPrint('AudioRecognition: Failed to delete temp file: $e');
+        }
       }
     }
   }

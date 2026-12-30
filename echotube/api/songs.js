@@ -22,7 +22,11 @@ const supabase = createClient(supabaseUrl, supabaseSecretKey, {
 const VALID_CATEGORIES = ['Happy', 'Lonely', 'Enjoyment'];
 
 function songKey(song) {
-  return `${String(song.Title || '').trim().toLowerCase()}::${String(song.Artist || '').trim().toLowerCase()}`;
+  const title = String(song.Title || '').trim().toLowerCase();
+  const artist = String(song.Artist || '').trim().toLowerCase();
+  // Use a unique fallback to prevent collisions when metadata is missing
+  const base = title || artist ? `${title}::${artist}` : `unknown::${song.apiId || song.id || Math.random().toString(36).slice(2)}`;
+  return base;
 }
 
 function toSong(body) {

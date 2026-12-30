@@ -52,15 +52,17 @@ class LyricSearchService {
     try {
       final lrclib = await _queryLrcLib(trimmed);
       addAll(lrclib);
-    } catch (_) {
-      // Keep going cleanly if LRCLIB is temporarily unreachable.
+    } catch (e) {
+      debugPrint('LyricSearch: LRCLIB query failed: $e');
     }
 
     if (results.length < 3 && geniusAccessToken.trim().isNotEmpty) {
       try {
         final genius = await _queryGenius(trimmed, geniusAccessToken.trim());
         addAll(genius);
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('LyricSearch: Genius query failed: $e');
+      }
     }
 
     return results;

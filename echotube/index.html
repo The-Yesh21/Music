@@ -12,9 +12,158 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="EchoTube" />
     <title>EchoTube</title>
+    <style>
+      /* Splash Loader - Inline for zero-delay display */
+      #splash-loader {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        background: #111318;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        color: #e2e2e9;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        transition: opacity 300ms ease-out, visibility 300ms ease-out;
+      }
+      #splash-loader.hidden {
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #splash-loader { transition: none; }
+      }
+      .splash-brand {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 32px;
+      }
+      .splash-logo {
+        width: 80px;
+        height: 80px;
+        border-radius: 20px;
+        background: linear-gradient(135deg, #8aebff 0%, #ec4899 50%, #eab308 100%);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 8px 32px rgba(138, 235, 255, 0.3);
+        animation: pulse 2s ease-in-out infinite;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .splash-logo { animation: none; }
+      }
+      @keyframes pulse {
+        0%, 100% { transform: scale(1); box-shadow: 0 8px 32px rgba(138, 235, 255, 0.3); }
+        50% { transform: scale(1.05); box-shadow: 0 12px 40px rgba(138, 235, 255, 0.5); }
+      }
+      .splash-logo svg { width: 48px; height: 48px; color: #111318; }
+      .splash-title { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; background: linear-gradient(90deg, #8aebff, #ec4899, #eab308); -webkit-background-clip: text; background-clip: text; color: transparent; }
+      .splash-tagline { font-size: 14px; color: #888; text-transform: uppercase; letter-spacing: 0.1em; }
+      .splash-progress {
+        width: 100%;
+        max-width: 280px;
+        margin-top: 16px;
+      }
+      .splash-progress-bar {
+        height: 4px;
+        background: rgba(255,255,255,0.1);
+        border-radius: 2px;
+        overflow: hidden;
+        position: relative;
+      }
+      .splash-progress-fill {
+        height: 100%;
+        width: 0%;
+        background: linear-gradient(90deg, #8aebff, #ec4899, #eab308);
+        border-radius: 2px;
+        transition: width 300ms ease-out;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .splash-progress-fill { transition: none; }
+      }
+      .splash-status {
+        font-size: 12px;
+        color: #888;
+        margin-top: 8px;
+        text-align: center;
+        min-height: 18px;
+      }
+      .splash-spinner {
+        width: 24px;
+        height: 24px;
+        border: 2px solid rgba(138, 235, 255, 0.2);
+        border-top-color: #8aebff;
+        border-radius: 50%;
+        animation: spin 800ms linear infinite;
+        margin: 0 auto 16px;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .splash-spinner { animation: none; border-top-color: transparent; }
+      }
+      @keyframes spin { to { transform: rotate(360deg); } }
+    </style>
   </head>
   <body>
+    <div id="splash-loader" role="status" aria-live="polite" aria-label="Loading EchoTube">
+      <div class="splash-brand">
+        <div class="splash-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
+        </div>
+        <h1 class="splash-title">EchoTube</h1>
+        <p class="splash-tagline">Mood-based Music Player</p>
+      </div>
+      <div class="splash-spinner" aria-hidden="true"></div>
+      <div class="splash-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div class="splash-progress-bar">
+          <div class="splash-progress-fill" id="splash-progress-fill"></div>
+        </div>
+        <p class="splash-status" id="splash-status">Initializing…</p>
+      </div>
+    </div>
     <div id="root"></div>
+    <script>
+      // Splash Loader Controller - runs before React loads
+      (function() {
+        const loader = document.getElementById('splash-loader');
+        const fill = document.getElementById('splash-progress-fill');
+        const status = document.getElementById('splash-status');
+        let progress = 0;
+        let stage = 0;
+        const stages = [
+          { p: 15, msg: 'Loading app shell…' },
+          { p: 35, msg: 'Loading music catalog…' },
+          { p: 55, msg: 'Checking JioSaavn API…' },
+          { p: 75, msg: 'Syncing cloud library…' },
+          { p: 95, msg: 'Finalizing…' },
+        ];
+        function setProgress(p, msg) {
+          progress = p;
+          if (fill) fill.style.width = p + '%';
+          if (status) status.textContent = msg || stages[Math.min(stage, stages.length - 1)]?.msg || '';
+          if (loader) loader.setAttribute('aria-valuenow', p);
+        }
+        function nextStage() {
+          if (stage < stages.length) {
+            setProgress(stages[stage].p, stages[stage].msg);
+            stage++;
+          }
+        }
+        // Expose API for main.jsx to call
+        window.__ECHOTUBE_SPLASH__ = { setProgress, nextStage, complete: () => setProgress(100, 'Ready!') };
+        // Auto-advance stages as fallback
+        const autoAdvance = setInterval(nextStage, 400);
+        // Hide loader when React signals ready
+        window.addEventListener('echotube:ready', function() {
+          clearInterval(autoAdvance);
+          window.__ECHOTUBE_SPLASH__.complete();
+          setTimeout(() => loader?.classList.add('hidden'), 100);
+        });
+      })();
+    </script>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

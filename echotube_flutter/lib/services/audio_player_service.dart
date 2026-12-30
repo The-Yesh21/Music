@@ -15,6 +15,40 @@ import 'google_drive_audio_service.dart';
 import 'jiosaavn_service.dart';
 import 'taste_engine.dart';
 
+// Simple LRU Set for tracking pre-resolving keys with max size
+class _LruSet<T> {
+  final int maxSize;
+  final Set<T> _set = {};
+  final List<T> _order = [];
+
+  _LruSet({required this.maxSize});
+
+  bool contains(T value) => _set.contains(value);
+
+  void add(T value) {
+    if (_set.contains(value)) {
+      _order.remove(value);
+    } else if (_set.length >= maxSize) {
+      final oldest = _order.removeAt(0);
+      _set.remove(oldest);
+    }
+    _set.add(value);
+    _order.add(value);
+  }
+
+  void remove(T value) {
+    _set.remove(value);
+    _order.remove(value);
+  }
+
+  void clear() {
+    _set.clear();
+    _order.clear();
+  }
+
+  int get length => _set.length;
+}
+
 class EchoTubeAudioHandler extends BaseAudioHandler
     with SeekHandler, QueueHandler {
   static const int _maxAutoSkipFailures = 5;
@@ -66,7 +100,8 @@ class EchoTubeAudioHandler extends BaseAudioHandler
   bool _manualReplay = false;
   final Stopwatch _listeningTime = Stopwatch();
   bool _sourceReadyForTelemetry = false;
-  final Set<String> _preResolvingKeys = <String>{};
+  // LRU set with max 20 entries to prevent unbounded growth
+  final _LruSet<String> _preResolvingKeys = _LruSet(maxSize: 20);
   final Map<String, int> _sessionPlayCounts = <String, int>{};
 
   int sessionPlaysFor(String songKey) => _sessionPlayCounts[songKey] ?? 0;
@@ -173,9 +208,10 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     if (current != null) {
       _flushListenTelemetry(PlaybackEndReason.replaced);
     }
+    // Reset auto-skip counter on new queue
+    _autoSkipCount = 0;
 
     _setQueue(activeQueue);
-    _autoSkipCount = 0;
     await _loadAndPlayAtIndex(targetIndex, automatic: automatic);
   }
 
@@ -465,6 +501,8 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     final q = queueNotifier.value;
 
     if (!fromAutoplay) {
+      // Reset auto-skip counter on manual skip
+      _autoSkipCount = 0;
       final nextIndex = (_currentIndex + 1) % q.length;
       await _loadAndPlayAtIndex(nextIndex);
       maybeRefillAutoplay();
@@ -522,6 +560,8 @@ class EchoTubeAudioHandler extends BaseAudioHandler
     }
 
     _flushListenTelemetry(PlaybackEndReason.skipped);
+    // Reset auto-skip counter on manual skip
+    _autoSkipCount = 0;
     final prevIndex = (_currentIndex - 1 + q.length) % q.length;
     await _loadAndPlayAtIndex(prevIndex);
   }
@@ -943,8 +983,12 @@ class EchoTubeAudioHandler extends BaseAudioHandler
                 );
               }
             })
-            .catchError((_) {
-              // Ignore background pre-resolution failures.
+              .catchError((_) {
+              // Log background pre-resolution failures in debug mode
+              assert(() {
+                debugPrint('Pre-resolution failed for ${candidate.songKey}: $_');
+                return true;
+              }());
             })
             .whenComplete(() {
               _preResolvingKeys.remove(candidate.songKey);

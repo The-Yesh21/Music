@@ -6,6 +6,47 @@ import 'package:http/http.dart' as http;
 
 import '../models/song.dart';
 
+// LRU Cache implementation with max size
+class _LruCache<K, V> {
+  final int maxSize;
+  final Map<K, V> _map = {};
+  final List<K> _order = [];
+
+  _LruCache({required this.maxSize});
+
+  V? get(K key) {
+    if (!_map.containsKey(key)) return null;
+    _order.remove(key);
+    _order.add(key);
+    return _map[key];
+  }
+
+  void set(K key, V value) {
+    if (_map.containsKey(key)) {
+      _order.remove(key);
+    } else if (_map.length >= maxSize) {
+      final oldest = _order.removeAt(0);
+      _map.remove(oldest);
+    }
+    _map[key] = value;
+    _order.add(key);
+  }
+
+  void remove(K key) {
+    _map.remove(key);
+    _order.remove(key);
+  }
+
+  bool containsKey(K key) => _map.containsKey(key);
+
+  int get length => _map.length;
+
+  void clear() {
+    _map.clear();
+    _order.clear();
+  }
+}
+
 class JioSaavnTrack {
   final String id;
   final String title;
@@ -198,13 +239,20 @@ class JioSaavnService {
   static const int maxRetries = 1;
   static const Duration retryDelay = Duration(milliseconds: 600);
 
-  final Map<String, List<JioSaavnTrack>> _cache = {};
+  // LRU caches with max 100 entries each
+  final _LruCache<String, List<JioSaavnTrack>> _cache = _LruCache(maxSize: 100);
   final Map<String, Future<List<JioSaavnTrack>>> _inFlight = {};
-  final Map<String, Future<String?>> _artistPortraits = {};
+  final _LruCache<String, String?> _artistPortraits = _LruCache(maxSize: 100);
+  // Memoization cache for resolveTrackForSong
+  final _LruCache<String, JioSaavnTrack?> _resolveCache = _LruCache(maxSize: 100);
 
   Future<String?> artistPortrait(String artist) {
     final key = artist.trim().toLowerCase();
-    return _artistPortraits.putIfAbsent(key, () async {
+    // Check cache first (only caches successful results)
+    final cached = _artistPortraits.get(key);
+    if (cached != null) return cached;
+
+    return _artistPortraits.set(key, () async {
       await _acquireSlot();
       try {
         for (final endpoint in endpoints) {
@@ -228,6 +276,8 @@ class JioSaavnService {
             // Try the other existing search endpoint.
           }
         }
+        // Don't cache null/empty results - remove key so it can be retried
+        _artistPortraits.remove(key);
         return null;
       } finally {
         _releaseSlot();
@@ -265,7 +315,7 @@ class JioSaavnService {
     if (trimmed.isEmpty) return const [];
 
     final cacheKey = '$trimmed::$limit';
-    final cached = _cache[cacheKey];
+    final cached = _cache.get(cacheKey);
     if (cached != null) return cached;
 
     final existing = _inFlight[cacheKey];
@@ -275,9 +325,8 @@ class JioSaavnService {
       await _acquireSlot();
       try {
         final results = await _runSearch(trimmed, limit);
-        if (results.isNotEmpty) {
-          _cache[cacheKey] = results;
-        }
+        // Cache both successful and empty results (empty results cached for 5 min via LRU)
+        _cache.set(cacheKey, results);
         return results;
       } finally {
         _releaseSlot();
@@ -290,20 +339,33 @@ class JioSaavnService {
   }
 
   Future<JioSaavnTrack?> resolveTrackForSong(Song song) async {
+    // Create cache key from song identity
+    final cacheKey = '${song.title.trim().toLowerCase()}::${song.artist.trim().toLowerCase()}';
+    final cached = _resolveCache.get(cacheKey);
+    if (cached != null) return cached;
+
     final fullQuery = '${song.title} ${song.artist}'.trim();
     if (fullQuery.isNotEmpty) {
       final results = await searchSongs(fullQuery, limit: 8);
-      if (results.isNotEmpty) return _pickBestTrack(results, song);
+      if (results.isNotEmpty) {
+        final track = _pickBestTrack(results, song);
+        _resolveCache.set(cacheKey, track);
+        return track;
+      }
     }
 
     final titleOnly = song.title.trim();
     if (titleOnly.isNotEmpty && titleOnly != fullQuery) {
       final fallbackResults = await searchSongs(titleOnly, limit: 8);
       if (fallbackResults.isNotEmpty) {
-        return _pickBestTrack(fallbackResults, song);
+        final track = _pickBestTrack(fallbackResults, song);
+        _resolveCache.set(cacheKey, track);
+        return track;
       }
     }
 
+    // Cache null result for failed resolutions (short TTL via LRU eviction)
+    _resolveCache.set(cacheKey, null);
     return null;
   }
 

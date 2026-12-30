@@ -28,10 +28,19 @@ export async function loadUploads({ cursor, bundled, videos }, { native, signal 
       return { videos: [...videos, ...additions], cursor: nextCursor, hasMore: !!nextCursor, bundled: null };
     } catch (error) {
       if (signal.aborted) throw error;
+      // Live API failed, fall through to bundled
+      console.warn('Live uploads API failed, falling back to bundled:', error.message);
     }
-    const response = await fetch('/peaceful_music.json', { signal });
-    if (!response.ok) throw new Error('Bundled uploads unavailable');
-    bundled = validUploads((await response.json()).items);
+    try {
+      const response = await fetch('/peaceful_music.json', { signal });
+      if (!response.ok) throw new Error('Bundled uploads unavailable');
+      bundled = validUploads((await response.json()).items);
+    } catch (bundledError) {
+      if (signal.aborted) throw bundledError;
+      // Both live and bundled failed - return error state for caller to handle
+      console.error('Both live and bundled uploads failed:', bundledError.message);
+      return { videos, cursor: null, hasMore: false, bundled: [], error: bundledError.message };
+    }
   }
 
   // An outage can happen mid-list. Match by video ID because new uploads can

@@ -1,7 +1,11 @@
 const TASTE_KEY = 'echotube_taste_v1';
 
 export function songKey(song) {
-  return `${song.Title || ''}::${song.Artist || ''}`.toLowerCase();
+  const title = (song.Title || '').trim().toLowerCase();
+  const artist = (song.Artist || '').trim().toLowerCase();
+  // Use a unique fallback to prevent collisions when metadata is missing
+  const base = title || artist ? `${title}::${artist}` : `unknown::${song.apiId || song.id || Math.random().toString(36).slice(2)}`;
+  return base;
 }
 
 export function loadTaste() {

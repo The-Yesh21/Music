@@ -16,10 +16,13 @@ import 'state/app_controller.dart';
 import 'theme/spotify_theme.dart';
 import 'widgets/echo_dock.dart';
 import 'widgets/mini_player.dart';
+import 'widgets/splash_loader.dart';
 import 'widgets/welcome_experience.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Initialize SharedPreferences early
   final preferences = SharedPreferences.getInstance()
       .then<SharedPreferences?>(
         (prefs) => prefs,
@@ -52,14 +55,34 @@ Future<void> main() async {
     initialDarkMode:
         prefs?.getBool(AppController.darkModePreferenceKey) ?? true,
   );
+
   runApp(
-    EchoTubeApp(
-      controller: controller,
-      showWelcome: true,
-      returning: prefs?.getBool('taste_onboarding_v2') ?? false,
+    SplashLoader(
+      onProgress: controller.init,
+      child: EchoTubeApp(
+        controller: controller,
+        showWelcome: true,
+        returning: prefs?.getBool('taste_onboarding_v2') ?? false,
+      ),
     ),
   );
-  unawaited(controller.init(existingPreferences: prefs));
+
+  // Dispose audio handler when app exits
+  WidgetsBinding.instance.addObserver(_AppLifecycleObserver(
+    onDetach: () => unawaited(audioHandler.dispose()),
+  ));
+}
+
+class _AppLifecycleObserver extends WidgetsBindingObserver {
+  _AppLifecycleObserver({required this.onDetach});
+  final VoidCallback onDetach;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.detached) {
+      onDetach();
+    }
+  }
 }
 
 class EchoTubeApp extends StatelessWidget {
